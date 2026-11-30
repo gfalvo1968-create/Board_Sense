@@ -162,7 +162,11 @@ def discriminate_components(image_path):
             if x==0 or y==0 or x+w>=width or y+h>=height or not region_on_board(mask,{'x':x,'y':y,'w':w,'h':h}):continue
             ar=area/board_area;rect=area/max(w*h,1);aspect=max(w,h)/max(min(w,h),1);roi=gray[y:y+h,x:x+w];roi_edges=edges[y:y+h,x:x+w];darkness=float(np.mean(roi<118)) if roi.size else 0.;ed=float(cv2.countNonZero(roi_edges)/max(roi_edges.size,1)) if roi_edges.size else 0.
 
-            if .030<=ar<=.20 and rect>=.48 and aspect<=4.8 and darkness>=.48 and ed>=.035:
+            # A nested die-like face is an inspection candidate, not power evidence.
+            # Evaluate before the broad power-module geometry rule.
+            if .030<=ar<=.20 and rect>=.48 and aspect<=4.8 and darkness>=.48 and ed>=.035 and _nested_die_support(gray,hsv,x,y,w,h):
+                regions.append({"type":"Exposed-die / package candidate","x":int(x*inv),"y":int(y*inv),"w":int(w*inv),"h":int(h*inv),"confidence":50,"geometry_guard":"Nested die-like face conflicts with generic power-module classification. Inspect markings and package connections; no IC count or material yield inferred."})
+            elif .030<=ar<=.20 and rect>=.48 and aspect<=4.8 and darkness>=.48 and ed>=.035:
                 power_package_like+=1;conf=min(88,int(50+rect*20+min(ed,.18)*65+min(ar,.10)*80));regions.append({"type":"Large power package / module candidate","x":int(x*inv),"y":int(y*inv),"w":int(w*inv),"h":int(h*inv),"confidence":conf})
             elif .00022<=ar<=.065 and rect>=.50 and aspect<=5.2 and darkness>=.42 and ed>=.025:
                 # Legacy boards often contain many small plastic logic packages.
