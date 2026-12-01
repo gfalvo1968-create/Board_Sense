@@ -32,7 +32,7 @@ app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(OriginProtectionMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app"] + (["https://scrap-radar-family-phase7c-test-n53116z60.vercel.app"] if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" else []),
+    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app"] + (["https://scrap-radar-family-phase7c-test-n53116z60.vercel.app", "https://scrap-radar-family-phase7c-test-o1c4ek8ma.vercel.app"] if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" else []),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
