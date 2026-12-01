@@ -1,0 +1,51 @@
+"""Inspection-only high-detail registration adapted from Test 129.
+Never establishes unique physical identity, merges evidence or changes grades.
+"""
+import cv2
+import numpy as np
+from routes.board_region import board_region_mask
+
+def features(path):
+    image = cv2.imread(str(path))
+    if image is None or min(image.shape[:2]) < 100:
+        return None
+    h,w = image.shape[:2]
+    scale = min(1.,1600./max(h,w))
+    image = cv2.resize(image,(round(w*scale),round(h*scale)),interpolation=cv2.INTER_AREA)
+    mask = board_region_mask(image)
+    if not np.any(mask):
+        return None
+    mask = cv2.erode(mask,np.ones((7,7),np.uint8))
+    gray = cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
+    k,d = cv2.SIFT_create(nfeatures=3000,contrastThreshold=.012).detectAndCompute(gray,mask)
+    return (k,d,mask) if d is not None and len(k)>=24 else None
+
+def compare(a,b):
+    result = {"status":"inconclusive","inspection_only":True,"independent_physical_identity_verified":False}
+    if a is None or b is None:
+        return result
+    ka,da,ma = a
+    kb,db,mb = b
+    matcher = cv2.BFMatcher(cv2.NORM_L2)
+    def good(x,y):
+        return {m.queryIdx:m.trainIdx for pair in matcher.knnMatch(x,y,k=2) if len(pair)==2 for m,n in [pair] if m.distance<.75*n.distance}
+    f,r = good(da,db),good(db,da)
+    pairs = [(i,j) for i,j in f.items() if r.get(j)==i]
+    result["mutual_matches"] = len(pairs)
+    if len(pairs)<24:
+        return result
+    pa = np.float32([ka[i].pt for i,j in pairs])
+    pb = np.float32([kb[j].pt for i,j in pairs])
+    H,flags = cv2.findHomography(pa,pb,cv2.RANSAC,4.,maxIters=2000,confidence=.995)
+    if H is None or flags is None or not np.isfinite(H).all():
+        return result
+    keep = flags.ravel().astype(bool)
+    n = int(keep.sum())
+    result.update(inliers=n,inlier_fraction=round(n/len(pairs),3))
+    if n<24:
+        return result
+    coverage = [cv2.contourArea(cv2.convexHull(p[keep]))/max(1,cv2.countNonZero(m)) for p,m in ((pa,ma),(pb,mb))]
+    result["coverage"] = [round(x,3) for x in coverage]
+    if n/len(pairs)>=.68 and min(coverage)>=.25:
+        result["status"] = "same_face_overlap_candidate"
+    return result
