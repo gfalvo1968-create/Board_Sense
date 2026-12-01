@@ -231,6 +231,15 @@ async def analyze_spike_pair_route(
             if role == "closeup" and str((target_packet or {}).get("sourceId") or "").lower() == "semiconductor":
                 from routes.ic_marking_inspection import inspect_ic_markings
                 result["ic_marking_inspection"] = await run_in_threadpool(inspect_ic_markings, str(path))
+            # Recovered Test 098 experiment is isolated from normal recognition,
+            # economics and the identity gate. Explicit staging tester only.
+            if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and os.getenv("BOARD_SENSE_ENV", "").lower() != "production" and _is_authorized_tester(request):
+                from routes.spike_package_refinement import inspect_refinement
+                try:
+                    result["package_refinement"] = await run_in_threadpool(
+                        inspect_refinement, str(path), result.get("component_intelligence") or {})
+                except Exception:
+                    result["package_refinement"] = {"status": "unavailable", "inspection_only": True, "candidates": []}
             result["spike_evidence"] = build_evidence_packet(result)
             views.append(result)
     selected = max(views, key=_spike_target_rank) if target_packet else max(
