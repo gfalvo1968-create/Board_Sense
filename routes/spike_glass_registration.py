@@ -48,4 +48,51 @@ def compare(a,b):
     result["coverage"] = [round(x,3) for x in coverage]
     if n/len(pairs)>=.68 and min(coverage)>=.25:
         result["status"] = "same_face_overlap_candidate"
+        result["inspection_targets"] = select_inspection_targets(pa[keep],pb[keep],ma,mb)
     return result
+
+def select_inspection_targets(pa,pb,ma,mb):
+    """Suggest paired crop regions around spatially separated registered points.
+
+    These are inspection hints, not detected mounting holes or components.
+    Boxes are normalized to the respective analysis image, never a grade signal.
+    """
+    targets=[]
+    if len(pa)!=len(pb) or len(pa)<24:
+        return targets
+    ha,wa=ma.shape
+    hb,wb=mb.shape
+    selected=[]
+    def box(point,mask):
+        h,w=mask.shape
+        if not np.isfinite(point).all():
+            return None
+        x,y=map(float,point)
+        radius=max(12,round(min(w,h)*.045))
+        x0,y0=int(round(x))-radius,int(round(y))-radius
+        x1,y1=x0+2*radius,y0+2*radius
+        if x0<0 or y0<0 or x1>w or y1>h:
+            return None
+        if cv2.countNonZero(mask[y0:y1,x0:x1])<.85*(x1-x0)*(y1-y0):
+            return None
+        return [round(x0/w,6),round(y0/h,6),round(x1/w,6),round(y1/h,6)]
+    candidates=[]
+    for a,b in zip(pa,pb):
+        aa,bb=box(a,ma),box(b,mb)
+        if aa is not None and bb is not None:
+            candidates.append((np.asarray(a)/[wa,ha],np.asarray(b)/[wb,hb],aa,bb))
+    while candidates and len(targets)<4:
+        def separation(item):
+            if not selected:
+                return -float(np.linalg.norm(item[0]-.5))
+            return min(min(np.linalg.norm(item[0]-a),np.linalg.norm(item[1]-b)) for a,b in selected)
+        i=max(range(len(candidates)),key=lambda i:separation(candidates[i]))
+        item=candidates.pop(i)
+        if selected and separation(item)<.12:
+            break
+        a,b,aa,bb=item
+        selected.append((a,b))
+        targets.append({"view_a_box":aa,"view_b_box":bb,
+                        "label":"registered visual landmark",
+                        "inspection_only":True})
+    return targets
