@@ -109,6 +109,18 @@ def examine_photo_overlap(paths):
             else:
                 pairs.append({"views": [i + 1, j + 1], **_pair(features[i], features[j])})
         duplicates = [p["views"] for p in pairs if p.get("exact_duplicate")]
+        # Optional high-detail inspection; never interfere with duplicate detection
+        # or the identity gate if the experimental detector cannot run.
+        if not duplicates:
+            try:
+                from routes.spike_glass_registration import features as glass_features, compare as glass_compare
+                detail = [glass_features(path) for path in sampled_paths]
+                for pair in pairs:
+                    i, j = pair["views"]
+                    pair["spike_glass_registration"] = glass_compare(detail[i-1], detail[j-1])
+            except (cv2.error, ValueError, TypeError, AttributeError, ImportError):
+                pass
+
         return {
             "status": "duplicate_uploads_detected" if duplicates else "diagnostic_only",
             "duplicate_photo_pairs": duplicates,
