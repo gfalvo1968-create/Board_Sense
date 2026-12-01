@@ -45,3 +45,49 @@ def compare_layouts(a,b,tolerance=.035):
     except (TypeError,ValueError,np.linalg.LinAlgError):
         pass
     return result
+
+
+def compare_reviewed_perspective(anchors_a, anchors_b, checks_a, checks_b, tolerance=.015):
+    """Review a projective alignment using independently selected held-out points.
+
+    Coordinates must be manually verified corresponding board-plane points in
+    normalized image coordinates. Four anchors fit the transform; at least
+    three additional points test it. Reflection is allowed for reverse faces.
+    This is inspection evidence only, never unique physical identity.
+    """
+    import cv2
+    result={"compatible":False,"inspection_only":True,
+            "independent_physical_identity_verified":False,"held_out_count":0,
+            "max_error":None}
+    try:
+        a,b,c,d=[np.asarray(x,dtype=np.float64) for x in
+                 (anchors_a,anchors_b,checks_a,checks_b)]
+        if a.shape!=(4,2) or b.shape!=(4,2) or c.ndim!=2 or c.shape!=d.shape or c.shape[1]!=2 or not 3<=len(c)<=16:
+            return result
+        if not .005<=tolerance<=.025:
+            return result
+        for p,q in ((a,c),(b,d)):
+            all_points=np.vstack((p,q))
+            if not np.isfinite(all_points).all() or np.any((all_points<0)|(all_points>1)):
+                return result
+            distances=np.linalg.norm(all_points[:,None]-all_points[None,:],axis=2)
+            if np.min(distances[np.triu_indices(len(all_points),1)])<.012:
+                return result
+            if cv2.contourArea(cv2.convexHull(p.astype(np.float32)))<.04:
+                return result
+        H=cv2.getPerspectiveTransform(a.astype(np.float32),b.astype(np.float32))
+        if not np.isfinite(H).all() or np.linalg.cond(H)>1e4:
+            return result
+        inverse=np.linalg.inv(H)
+        def project(points,matrix):
+            homogeneous=np.column_stack((points,np.ones(len(points))))@matrix.T
+            if np.min(np.abs(homogeneous[:,2]))<1e-6:
+                raise ValueError("degenerate projective coordinates")
+            return homogeneous[:,:2]/homogeneous[:,2:]
+        error=np.maximum(np.linalg.norm(project(c,H)-d,axis=1),
+                         np.linalg.norm(project(d,inverse)-c,axis=1))
+        result.update(held_out_count=len(c),max_error=round(float(error.max()),6),
+                      compatible=bool(error.max()<=tolerance))
+    except (TypeError,ValueError,np.linalg.LinAlgError,cv2.error):
+        pass
+    return result
