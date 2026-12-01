@@ -226,6 +226,11 @@ async def analyze_spike_pair_route(
             result["status"] = "success"
             result["board"] = upload.filename
             result["spike_role"] = role
+            # Explicit semiconductor-target closeups only. No new upload,
+            # external lookup, grading authority or allowance change.
+            if role == "closeup" and str((target_packet or {}).get("sourceId") or "").lower() == "semiconductor":
+                from routes.ic_marking_inspection import inspect_ic_markings
+                result["ic_marking_inspection"] = await run_in_threadpool(inspect_ic_markings, str(path))
             result["spike_evidence"] = build_evidence_packet(result)
             views.append(result)
     selected = max(views, key=_spike_target_rank) if target_packet else max(
