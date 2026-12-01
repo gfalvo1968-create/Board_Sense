@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 ARCHIVE_KEY = "SPIKE_reference_library_recovery_v3.zip"
-ARCHIVE_SHA256 = "c79840293aab0a4ff1e81f8c1dcb1af9bf8477de4d614dfc5fd344438f0fc4"
+ARCHIVE_SHA256 = "c79840293aab0a4ff1e81f8c1dcb1cbaf9bf8477de4d614dfc5fd344438f0fc4"
 MAX_ARCHIVE = 220 * 1024 * 1024
 MAX_IMAGE = 24 * 1024 * 1024
 
