@@ -316,6 +316,7 @@ async def analyze_board_case_route(
     full_costs: Optional[float] = Form(None, ge=0, allow_inf_nan=False),
     operator_same_board_confirmation: bool = Form(False),
     item_kind: str = Form("auto"),
+    reference_inspection: bool = Form(False),
 ):
     """Analyze 2-6 photos of one physical board and consume one daily free-board allowance."""
     blocked = _gate_or_block(request)
@@ -325,6 +326,11 @@ async def analyze_board_case_route(
         raise HTTPException(status_code=422, detail="Choose automatic board analysis or loose processor inspection.")
     if len(files) < 2 or len(files) > 6:
         return {"status": "error", "message": "Choose between 2 and 6 photos of the same board."}
+    reference_review = None
+    if reference_inspection:
+        from routes.recovered_live_inspection import staging_enabled
+        if not staging_enabled() or not _is_authorized_tester(request):
+            raise HTTPException(status_code=403, detail="Private staging inspection unavailable.")
     results = []
     with validated_board_images(files, IMAGE_DIR) as paths:
         usage, blocked = _claim_or_block(request, "multi_photo_one_board")
@@ -352,6 +358,11 @@ async def analyze_board_case_route(
             if duplicates:
                 for result in results:
                     result["photo_integrity"] = {"exact_duplicate_pairs": duplicates}
+        if reference_inspection and item_kind == "auto":
+            from routes.recovered_live_inspection import inspect_case
+            reference_review = await run_in_threadpool(inspect_case, paths)
+            for result, evidence in zip(results, reference_review.get("views", [])):
+                result["reference_review"] = evidence
     if item_kind == "processor":
         from routes.processor_case import processor_case
         return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
@@ -363,6 +374,7 @@ async def analyze_board_case_route(
             "status": "success",
             "mode": "multi_photo_identity_blocked",
             "photo_overlap_diagnostics": photo_overlap,
+            "reference_inspection": reference_review,
             "photo_count": len(results),
             "views": results,
             "combined": combined,
