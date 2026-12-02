@@ -49,7 +49,10 @@ def inspect_case(paths):
                 views.append({"view_number": i, **evidence})
             except Exception:
                 views.append({"view_number": i, "status": "unresolved", **base})
-        return {**base, "status": "inspection_complete",
-                "reference_case_id": _case["case_id"], "views": views}
+        from routes.recovered_reference_consistency import summarize_reference_evidence
+        result = {**base, "status": "inspection_complete",
+                  "reference_case_id": _case["case_id"], "views": views}
+        result["consistency"] = summarize_reference_evidence(result, len(paths))
+        return result
     finally:
         _lock.release()
