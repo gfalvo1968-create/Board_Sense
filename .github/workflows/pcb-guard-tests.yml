@@ -10,7 +10,12 @@ on:
       - 'tests/test_object_gate_framing.py'
       - 'tests/test_grade_review.py'
       - 'routes/board_blueprint.py'
+      - 'routes/component_discriminator.py'
+      - 'tests/test_nested_package_candidates.py'
       - 'routes/board_region.py'
+      - 'routes/spike_glass_registration.py'
+      - 'routes/photo_overlap_diagnostics.py'
+      - 'tests/test_spike_glass_registration.py'
       - 'routes/multi_board_independent.py'
       - 'tests/test_independent_multi_board_preview.py'
       - 'tests/test_multi_board_tester_route.py'
@@ -27,6 +32,9 @@ on:
       - 'tests/test_single_board_handoff.js'
       - 'tests/test_recovery_intelligence_ui.js'
       - 'scripts/staging_http_security_check.py'
+      - 'routes/recovered_library_loader.py'
+      - 'routes/recovered_manifest_loader.py'
+      - 'tests/test_recovered_manifest_dispatch.py'
       - '.github/workflows/pcb-guard-tests.yml'
 jobs:
   tests:

@@ -26,13 +26,14 @@ from routes.market_bridge import router as market_router
 from routes.reference_loader import load_reference_data
 from routes.upload_security import UploadBodyLimitMiddleware, PrivateResponseNoStoreMiddleware, validated_board_images
 from routes.origin_security import OriginProtectionMiddleware
+from routes.recovered_library_status import router as recovered_library_router
 
 app = FastAPI(title="Board Sense")
 app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(OriginProtectionMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app"],
+    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app"] + (["https://scrap-radar-family-phase7c-test-n53116z60.vercel.app", "https://scrap-radar-family-phase7c-test-o1c4ek8ma.vercel.app", "https://scrap-radar-family-phase7c-test-5aw9xpgny.vercel.app", "https://scrap-radar-family-phase7c-test-8zzqslp2q.vercel.app", "https://spike-srf-staging.vercel.app"] if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" else []),
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
@@ -59,6 +60,7 @@ app.mount("/Static", StaticFiles(directory=STATIC_DIR), name="Static")
 app.include_router(grade_router)
 app.include_router(irm_router)
 app.include_router(market_router)
+app.include_router(recovered_library_router)
 
 
 @app.get("/")
@@ -226,6 +228,20 @@ async def analyze_spike_pair_route(
             result["status"] = "success"
             result["board"] = upload.filename
             result["spike_role"] = role
+            # Explicit semiconductor-target closeups only. No new upload,
+            # external lookup, grading authority or allowance change.
+            if role == "closeup" and str((target_packet or {}).get("sourceId") or "").lower() == "semiconductor":
+                from routes.ic_marking_inspection import inspect_ic_markings
+                result["ic_marking_inspection"] = await run_in_threadpool(inspect_ic_markings, str(path))
+            # Recovered Test 098 experiment is isolated from normal recognition,
+            # economics and the identity gate. Explicit staging tester only.
+            if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and os.getenv("BOARD_SENSE_ENV", "").lower() != "production" and _is_authorized_tester(request):
+                from routes.spike_package_refinement import inspect_refinement
+                try:
+                    result["package_refinement"] = await run_in_threadpool(
+                        inspect_refinement, str(path), result.get("component_intelligence") or {})
+                except Exception:
+                    result["package_refinement"] = {"status": "unavailable", "inspection_only": True, "candidates": []}
             result["spike_evidence"] = build_evidence_packet(result)
             views.append(result)
     selected = max(views, key=_spike_target_rank) if target_packet else max(
@@ -300,6 +316,7 @@ async def analyze_board_case_route(
     full_costs: Optional[float] = Form(None, ge=0, allow_inf_nan=False),
     operator_same_board_confirmation: bool = Form(False),
     item_kind: str = Form("auto"),
+    reference_inspection: bool = Form(False),
 ):
     """Analyze 2-6 photos of one physical board and consume one daily free-board allowance."""
     blocked = _gate_or_block(request)
@@ -309,6 +326,11 @@ async def analyze_board_case_route(
         raise HTTPException(status_code=422, detail="Choose automatic board analysis or loose processor inspection.")
     if len(files) < 2 or len(files) > 6:
         return {"status": "error", "message": "Choose between 2 and 6 photos of the same board."}
+    reference_review = None
+    if reference_inspection:
+        from routes.recovered_live_inspection import staging_enabled
+        if not staging_enabled() or not _is_authorized_tester(request):
+            raise HTTPException(status_code=403, detail="Private staging inspection unavailable.")
     results = []
     with validated_board_images(files, IMAGE_DIR) as paths:
         usage, blocked = _claim_or_block(request, "multi_photo_one_board")
@@ -336,6 +358,11 @@ async def analyze_board_case_route(
             if duplicates:
                 for result in results:
                     result["photo_integrity"] = {"exact_duplicate_pairs": duplicates}
+        if reference_inspection and item_kind == "auto":
+            from routes.recovered_live_inspection import inspect_case
+            reference_review = await run_in_threadpool(inspect_case, paths)
+            for result, evidence in zip(results, reference_review.get("views", [])):
+                result["reference_review"] = evidence
     if item_kind == "processor":
         from routes.processor_case import processor_case
         return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
@@ -347,6 +374,7 @@ async def analyze_board_case_route(
             "status": "success",
             "mode": "multi_photo_identity_blocked",
             "photo_overlap_diagnostics": photo_overlap,
+            "reference_inspection": reference_review,
             "photo_count": len(results),
             "views": results,
             "combined": combined,
