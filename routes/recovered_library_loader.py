@@ -67,6 +67,9 @@ def read_library(file, approved_ids=(), expected_sha256=ARCHIVE_SHA256):
 def read_staging_bucket(approved_ids=()):
     if os.getenv("RAILWAY_ENVIRONMENT_NAME") != "staging":
         raise RuntimeError("Staging library access only")
+    use_manifest = os.getenv("SPIKE_MANIFEST_LOADER_ENABLED") == "true"
+    if use_manifest and os.getenv("BOARD_SENSE_ENV", "").lower() == "production":
+        raise RuntimeError("Staging library access only")
     import boto3
     from botocore.config import Config
     client = boto3.client("s3",
@@ -88,6 +91,9 @@ def read_staging_bucket(approved_ids=()):
                 if total > MAX_ARCHIVE:
                     raise ValueError("Archive exceeds size limit")
                 file.write(chunk)
+            if use_manifest:
+                from routes.recovered_manifest_loader import read_manifest_library
+                return read_manifest_library(file, approved_ids, expected_sha256=ARCHIVE_SHA256)
             return read_library(file, approved_ids)
     finally:
         body.close()
