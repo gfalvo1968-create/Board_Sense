@@ -91,6 +91,57 @@ def exact_duplicate_pairs(paths):
             if digests[i] == digests[j]]
 
 
+def _jpeg_duplicate_thumbnail(path):
+    """Bounded, full-frame JPEG preview for staging duplicate review only."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(path) as image:
+            if image.format != "JPEG" or image.width * image.height > 32_000_000:
+                return None
+            if min(image.size) < 128:
+                return None
+            # JPEG decoder downsampling avoids retaining full-size RGB copies.
+            image.draft("RGB", (512, 512))
+            preview = ImageOps.exif_transpose(image).convert("RGB")
+            preview.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            pixels = np.asarray(preview, dtype=np.float32)
+            if min(pixels.shape[:2]) < 96:
+                return None
+            # Flat images and minimal texture are not sufficient evidence.
+            gray = pixels.mean(axis=2)
+            if float(gray.std()) < 12 or float(np.abs(np.diff(gray, axis=1)).mean()) < 1:
+                return None
+            return pixels
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def near_identical_jpeg_pairs(paths):
+    """Conservative full-frame similarity, not a physical identity decision.
+
+    No cropping, feature registration, or perspective correction: different
+    angles are legitimate evidence. At most six small JPEG thumbnails and 15
+    comparisons. Thresholds are provisional and restricted to tester staging.
+    """
+    previews = [_jpeg_duplicate_thumbnail(path) for path in paths[:6]]
+    pairs = []
+    for i, j in combinations(range(len(previews)), 2):
+        a, b = previews[i], previews[j]
+        if a is None or b is None or a.shape != b.shape:
+            continue
+        delta = np.abs(a - b)
+        if float(delta.mean()) > 2.5 or float(np.percentile(delta, 95)) > 9:
+            continue
+        # A localized change (e.g. a different component or marking) must
+        # not be hidden by an otherwise almost identical full-board layout.
+        tiles = [tile for row in np.array_split(delta, 8, axis=0)
+                 for tile in np.array_split(row, 8, axis=1)]
+        if max(float(tile.mean()) for tile in tiles) > 5:
+            continue
+        pairs.append([i + 1, j + 1])
+    return pairs
+
+
 def examine_photo_overlap(paths):
     """Return optional per-pair diagnostic evidence, never proof of identity.
 
