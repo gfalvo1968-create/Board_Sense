@@ -16,6 +16,8 @@ on:
       - 'routes/spike_glass_registration.py'
       - 'routes/photo_overlap_diagnostics.py'
       - 'tests/test_duplicate_preclaim.py'
+      - 'routes/correction_policy.py'
+      - 'tests/test_correction_policy.py'
       - 'requirements.txt'
       - 'requirements-dev.txt'
       - 'tests/test_spike_glass_registration.py'
