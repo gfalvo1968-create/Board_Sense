@@ -16,7 +16,7 @@ from routes.pair_reasoner import reconcile_pair
 from routes.pair_decision_guard import guard_pair
 from routes.spike_evidence_packet import build_evidence_packet
 from routes.case_reasoner import reconcile_case
-from routes.photo_overlap_diagnostics import examine_photo_overlap, exact_duplicate_pairs
+from routes.photo_overlap_diagnostics import examine_photo_overlap, exact_duplicate_pairs, near_identical_jpeg_pairs
 from routes.inspection_target import parse_inspection_target, apply_inspection_target
 from routes.free_usage_gate import check_free_board_allowance, record_free_board_use, free_gate_payload, _is_authorized_tester
 from recovery_lab.core.time_value import compare_paths
@@ -337,8 +337,16 @@ async def analyze_board_case_route(
         # Keep post-claim identity checks and atomic quota reservation unchanged.
         if item_kind == "auto":
             duplicate_pairs = await run_in_threadpool(exact_duplicate_pairs, paths)
+            duplicate_basis = "exact_bytes"
+            if not duplicate_pairs and _is_authorized_tester(request):
+                from routes.recovered_live_inspection import staging_enabled
+                if staging_enabled():
+                    duplicate_pairs = await run_in_threadpool(near_identical_jpeg_pairs, paths)
+                    duplicate_basis = "near_identical_jpeg"
             if duplicate_pairs:
-                warning = "Replace repeated photos with different views of the same physical board. Your daily analysis has not been used."
+                warning = ("These photos appear nearly identical. Replace them with different views of the same physical board. Your daily analysis has not been used."
+                           if duplicate_basis == "near_identical_jpeg" else
+                           "Replace repeated photos with different views of the same physical board. Your daily analysis has not been used.")
                 return {
                     "status": "success",
                     "mode": "multi_photo_identity_blocked",
@@ -348,6 +356,7 @@ async def analyze_board_case_route(
                     "case_warning": warning,
                     "photo_overlap_diagnostics": {
                         "status": "duplicate_uploads_detected",
+                        "duplicate_photo_basis": duplicate_basis,
                         "duplicate_photo_pairs": duplicate_pairs,
                         "pairs": [],
                         "independent_physical_identity_verified": False,
