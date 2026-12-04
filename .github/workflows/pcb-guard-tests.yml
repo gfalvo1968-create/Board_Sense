@@ -32,6 +32,9 @@ on:
       - 'tests/test_single_board_handoff.js'
       - 'tests/test_recovery_intelligence_ui.js'
       - 'scripts/staging_http_security_check.py'
+      - 'routes/recovered_library_loader.py'
+      - 'routes/recovered_manifest_loader.py'
+      - 'tests/test_recovered_manifest_dispatch.py'
       - '.github/workflows/pcb-guard-tests.yml'
 jobs:
   tests:
