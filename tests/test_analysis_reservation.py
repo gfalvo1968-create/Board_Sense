@@ -16,9 +16,9 @@ import main
 from routes import free_usage_gate as gate, grade, irm_core
 
 
-def photo():
+def photo(color="green"):
     out = BytesIO()
-    Image.new("RGB", (3, 3), "green").save(out, "PNG")
+    Image.new("RGB", (3, 3), color).save(out, "PNG")
     return ("board.png", out.getvalue(), "image/png")
 
 
@@ -62,7 +62,7 @@ class AnalysisReservationTests(unittest.TestCase):
                  ("/upload", [("file", photo())], 1),
                  ("/analyze-spike-pair", [("context", photo()), ("closeup", photo())], 2),
                  ("/analyze-pair", [("side_a", photo()), ("side_b", photo())], 2),
-                 ("/analyze-case", [("files", photo()), ("files", photo())], 2)]
+                 ("/analyze-case", [("files", photo()), ("files", photo("blue"))], 2)]
         self.stack.enter_context(patch.object(main, "reconcile_case", return_value={}))
         self.stack.enter_context(patch.object(main, "reconcile_pair", return_value={}))
         self.stack.enter_context(patch.object(main, "guard_pair", return_value={}))
@@ -75,6 +75,23 @@ class AnalysisReservationTests(unittest.TestCase):
                 self.assertEqual(r.json()["free_usage"]["used_today"], 1)
                 self.assertEqual(self.analyzer.call_count, count)
                 self.assertEqual(list(self.images.iterdir()), [])
+
+    def test_duplicate_case_preserves_real_local_allowance_for_valid_retry(self):
+        raw = photo()
+        r = self.post("/analyze-case", [("files", raw), ("files", raw)])
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIs(r.json()["credit_consumed"], False)
+        self.assertEqual(r.json()["combined"]["same_board_verification"]["status"], "DUPLICATE_PHOTOS_IN_CASE")
+        self.assertFalse(self.usage_file.exists())
+        self.analyzer.assert_not_called()
+        self.assertEqual(list(self.images.iterdir()), [])
+        valid = self.post("/analyze", [("file", photo())])
+        self.assertEqual(valid.status_code, 200, valid.text)
+        self.assertEqual(valid.json()["free_usage"]["used_today"], 1)
+        self.analyzer.assert_called_once()
+        later = self.post("/analyze", [("file", photo("blue"))])
+        self.assertEqual(later.status_code, 429)
+        self.analyzer.assert_called_once()
 
     def test_simultaneous_requests_cannot_run_extra_analysis(self):
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -125,7 +142,7 @@ class AnalysisReservationTests(unittest.TestCase):
             "status": "MULTIPLE_BOARDS_DETECTED", "block_reconciliation": True}}
         self.stack.enter_context(patch.object(main, "reconcile_case", return_value=blocked))
         economics = self.stack.enter_context(patch.object(main, "compare_paths"))
-        r = self.post("/analyze-case", [("files", photo()), ("files", photo())], {"operator_same_board_confirmation": "true"})
+        r = self.post("/analyze-case", [("files", photo()), ("files", photo("blue"))], {"operator_same_board_confirmation": "true"})
         self.assertEqual(r.status_code, 200)
         payload = r.json()
         self.assertEqual(payload["mode"], "multi_photo_identity_blocked")
