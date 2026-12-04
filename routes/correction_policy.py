@@ -25,7 +25,7 @@ def _valid_digests(values):
     return all(isinstance(v, str) and _DIGEST.fullmatch(v) for v in values)
 
 
-def plan_correction(*, identity, view_digests, already_retried=False):
+def plan_correction(*, identity, view_digests, view_modes, already_retried=False):
     """Only an initial server-confirmed PCB screening hold qualifies.
 
     At least two screened views must be retained, and only one or two
@@ -41,6 +41,8 @@ def plan_correction(*, identity, view_digests, already_retried=False):
         return None
     if not _valid_digests(view_digests) or len(set(view_digests)) != len(view_digests):
         return None
+    if not isinstance(view_modes, (list, tuple)) or len(view_modes) != len(view_digests):
+        return None
     rows = identity.get("unsupported_views")
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_REPLACEMENTS:
         return None
@@ -52,10 +54,12 @@ def plan_correction(*, identity, view_digests, already_retried=False):
         # bool is a subclass of int; never accept it as a view index.
         if type(index) is not int or not 1 <= index <= len(view_digests):
             return None
-        if row.get("mode") != "unknown":
+        if row.get("mode") != "unknown" or view_modes[index - 1] != "unknown":
             return None
         positions.append(index)
     if len(set(positions)) != len(positions):
+        return None
+    if any(mode != "board" for i, mode in enumerate(view_modes, 1) if i not in positions):
         return None
     retained = tuple(d for i, d in enumerate(view_digests, 1) if i not in positions)
     if len(retained) < MIN_RETAINED:
