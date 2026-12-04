@@ -16,7 +16,7 @@ from routes.pair_reasoner import reconcile_pair
 from routes.pair_decision_guard import guard_pair
 from routes.spike_evidence_packet import build_evidence_packet
 from routes.case_reasoner import reconcile_case
-from routes.photo_overlap_diagnostics import examine_photo_overlap
+from routes.photo_overlap_diagnostics import examine_photo_overlap, exact_duplicate_pairs
 from routes.inspection_target import parse_inspection_target, apply_inspection_target
 from routes.free_usage_gate import check_free_board_allowance, record_free_board_use, free_gate_payload, _is_authorized_tester
 from recovery_lab.core.time_value import compare_paths
@@ -333,6 +333,41 @@ async def analyze_board_case_route(
             raise HTTPException(status_code=403, detail="Private staging inspection unavailable.")
     results = []
     with validated_board_images(files, IMAGE_DIR) as paths:
+        # Cheap exact-upload validation only, before quota reservation or AI work.
+        # Keep post-claim identity checks and atomic quota reservation unchanged.
+        if item_kind == "auto":
+            duplicate_pairs = await run_in_threadpool(exact_duplicate_pairs, paths)
+            if duplicate_pairs:
+                warning = "Replace repeated photos with different views of the same physical board. Your daily analysis has not been used."
+                return {
+                    "status": "success",
+                    "mode": "multi_photo_identity_blocked",
+                    "credit_consumed": False,
+                    "photo_count": len(paths),
+                    "views": [],
+                    "case_warning": warning,
+                    "photo_overlap_diagnostics": {
+                        "status": "duplicate_uploads_detected",
+                        "duplicate_photo_pairs": duplicate_pairs,
+                        "pairs": [],
+                        "independent_physical_identity_verified": False,
+                    },
+                    "combined": {
+                        "status": "case_identity_failed",
+                        "board_type": "Duplicate photos require replacement",
+                        "grade": "UNRESOLVED",
+                        "confidence": 0,
+                        "score": 0,
+                        "recommendation": warning,
+                        "same_board_verification": {
+                            "status": "DUPLICATE_PHOTOS_IN_CASE",
+                            "same_board": None,
+                            "block_reconciliation": True,
+                            "duplicate_photo_pairs": duplicate_pairs,
+                            "identity_next_step": warning,
+                        },
+                    },
+                }
         usage, blocked = _claim_or_block(request, "multi_photo_one_board")
         if blocked is not None:
             return blocked
