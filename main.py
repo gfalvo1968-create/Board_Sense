@@ -355,6 +355,8 @@ async def analyze_board_case_route(
                     duplicate_pairs = await run_in_threadpool(near_identical_jpeg_pairs, paths)
                     duplicate_basis = "near_identical_jpeg"
             if duplicate_pairs:
+                if retry:
+                    raise HTTPException(status_code=422, detail="Repeated correction photographs. Replace them before retrying.")
                 warning = ("These photos appear nearly identical. Replace them with different views of the same physical board. Your daily analysis has not been used."
                            if duplicate_basis == "near_identical_jpeg" else
                            "Replace repeated photos with different views of the same physical board. Your daily analysis has not been used.")
