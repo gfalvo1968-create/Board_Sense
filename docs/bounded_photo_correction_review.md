@@ -68,3 +68,7 @@ iPad tests with allowance before/after. Verify public single-photo flow,
 case identity, and frontend/backend coordination separately. Confirm the
 proposed one correction, two replacements and 30-minute maximum policy
 with the owner. No claim that physical identity is proven by byte binding.
+
+## Isolated ledger verification progress
+
+Regression run 236 passed the initial pure policy and SQLite receipt lifecycle tests (227 passed, 9 skipped). The follow-up test harness adds a transactional original-claim table, foreign-key binding, one claim per visitor/UTC day, and tests that fabricated or ineligible claims cannot issue receipts. Redemption must leave the original daily count unchanged. These are synthetic test reservations only; the real quota RPC, application routes and Supabase database remain unchanged. Revalidate the follow-up commit before drawing conclusions. Owner approved the proposed one correction, two replacement views and 30-minute cap in conversation; production activation remains separate.
