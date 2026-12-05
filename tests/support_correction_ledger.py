@@ -47,6 +47,13 @@ class TestCorrectionLedger:
         self.path = path
         with closing(self._connect()) as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS original_claims (
+                    claim_id TEXT PRIMARY KEY,
+                    visitor TEXT NOT NULL,
+                    utc_day TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    UNIQUE(visitor, utc_day)
+                );
                 CREATE TABLE IF NOT EXISTS corrections (
                     receipt_digest TEXT PRIMARY KEY,
                     claim_id TEXT NOT NULL UNIQUE,
@@ -57,19 +64,44 @@ class TestCorrectionLedger:
                     rejected TEXT NOT NULL,
                     view_count INTEGER NOT NULL,
                     consumed_at REAL,
-                    UNIQUE(visitor, utc_day)
+                    UNIQUE(visitor, utc_day),
+                    FOREIGN KEY(claim_id) REFERENCES original_claims(claim_id)
                 );
             """)
 
     def _connect(self):
-        return sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db = sqlite3.connect(self.path, timeout=10, isolation_level=None)
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    def reserve_original(self, *, visitor, now, mode="auto_case"):
+        """Simulate one atomic original allowance claim per UTC day."""
+        now = _utc(now)
+        if not _valid_visitor(visitor) or mode not in ("auto_case", "single_board", "processor"):
+            return None
+        claim_id = secrets.token_urlsafe(24)
+        with closing(self._connect()) as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO original_claims VALUES (?, ?, ?, ?)",
+                           (claim_id, visitor, now.date().isoformat(), mode))
+                db.commit()
+            except sqlite3.IntegrityError:
+                db.rollback()
+                return None
+        return claim_id
+
+    def usage(self, *, visitor, now):
+        """Test-only daily count; redemption never increments it."""
+        with closing(self._connect()) as db:
+            return db.execute("SELECT count(*) FROM original_claims WHERE visitor=? AND utc_day=?",
+                              (visitor, _utc(now).date().isoformat())).fetchone()[0]
 
     def issue(self, *, visitor, claim_id, claim_day, now, identity, view_digests,
               view_modes, already_retried=False):
-        """Trusted-server-only inputs, representing an already reserved attempt.
+        """Verify the original simulated reservation in the issue transaction.
 
-        The harness does not verify that a real quota claim exists; production
-        must verify it transactionally rather than trusting these parameters.
+        Production must independently enforce this on its persistent ledger.
         """
         now = _utc(now)
         day = now.date().isoformat()
@@ -87,6 +119,12 @@ class TestCorrectionLedger:
         with closing(self._connect()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
+                original = db.execute("""SELECT 1 FROM original_claims
+                    WHERE claim_id=? AND visitor=? AND utc_day=? AND mode='auto_case'""",
+                    (claim_id, visitor, day)).fetchone()
+                if original is None:
+                    db.rollback()
+                    return None
                 db.execute("""INSERT INTO corrections
                     (receipt_digest, claim_id, visitor, utc_day, expires_at,
                      retained, rejected, view_count)
