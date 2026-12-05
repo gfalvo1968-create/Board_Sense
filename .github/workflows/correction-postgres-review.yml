@@ -1,0 +1,35 @@
+name: Isolated correction PostgreSQL review
+on:
+  pull_request:
+    paths:
+      - 'docs/sql/bounded_photo_correction_candidate.sql'
+      - 'tests/sql/test_bounded_photo_correction.sql'
+      - '.github/workflows/correction-postgres-review.yml'
+      - 'supabase/migrations/20261006160000_harden_existing_board_usage_claim.sql'
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17.11
+        env:
+          POSTGRES_DB: correction_review
+          POSTGRES_PASSWORD: disposable-ci-only
+        options: >-
+          --health-cmd "pg_isready -U postgres -d correction_review"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Load fixture and test review transactions
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker cp "$GITHUB_WORKSPACE/." "$PG_CONTAINER:/review"
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d correction_review -f /review/tests/sql/test_bounded_photo_correction.sql
