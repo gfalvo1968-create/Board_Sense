@@ -16,6 +16,7 @@ from routes.pair_reasoner import reconcile_pair
 from routes.pair_decision_guard import guard_pair
 from routes.spike_evidence_packet import build_evidence_packet
 from routes.case_reasoner import reconcile_case
+from routes import correction_rpc, free_usage_gate as usage_gate
 from routes.photo_overlap_diagnostics import examine_photo_overlap, exact_duplicate_pairs, near_identical_jpeg_pairs
 from routes.inspection_target import parse_inspection_target, apply_inspection_target
 from routes.free_usage_gate import check_free_board_allowance, record_free_board_use, free_gate_payload, _is_authorized_tester
@@ -317,11 +318,21 @@ async def analyze_board_case_route(
     operator_same_board_confirmation: bool = Form(False),
     item_kind: str = Form("auto"),
     reference_inspection: bool = Form(False),
+    correction_receipt: Optional[str] = Form(None),
 ):
     """Analyze 2-6 photos of one physical board and consume one daily free-board allowance."""
-    blocked = _gate_or_block(request)
-    if blocked:
-        return blocked
+    retry = correction_receipt is not None
+    review = (correction_rpc.enabled() and not _is_authorized_tester(request)
+              and item_kind == "auto" and 3 <= len(files) <= 6
+              and not reference_inspection and not operator_same_board_confirmation)
+    if retry and not review:
+        raise HTTPException(status_code=403, detail="Correction unavailable for this case.")
+    if not retry:
+        blocked = await run_in_threadpool(_gate_or_block, request)
+        if blocked:
+            return blocked
+    claim_id = None
+    view_digests = None
     if item_kind not in ("auto", "processor"):
         raise HTTPException(status_code=422, detail="Choose automatic board analysis or loose processor inspection.")
     if len(files) < 2 or len(files) > 6:
@@ -344,6 +355,8 @@ async def analyze_board_case_route(
                     duplicate_pairs = await run_in_threadpool(near_identical_jpeg_pairs, paths)
                     duplicate_basis = "near_identical_jpeg"
             if duplicate_pairs:
+                if retry:
+                    raise HTTPException(status_code=422, detail="Repeated correction photographs. Replace them before retrying.")
                 warning = ("These photos appear nearly identical. Replace them with different views of the same physical board. Your daily analysis has not been used."
                            if duplicate_basis == "near_identical_jpeg" else
                            "Replace repeated photos with different views of the same physical board. Your daily analysis has not been used.")
@@ -377,9 +390,27 @@ async def analyze_board_case_route(
                         },
                     },
                 }
-        usage, blocked = _claim_or_block(request, "multi_photo_one_board")
-        if blocked is not None:
-            return blocked
+        if review:
+            visitor = usage_gate._visitor_id(request)
+            try:
+                view_digests = await run_in_threadpool(correction_rpc.bind_views, paths)
+                if retry:
+                    day = usage_gate._utc_day()
+                    redeemed = await run_in_threadpool(correction_rpc.redeem, visitor=visitor,
+                                                       receipt=correction_receipt, submitted=view_digests)
+                    if not redeemed or usage_gate._utc_day() != day:
+                        raise HTTPException(status_code=403, detail="Correction expired, used, or does not match this case.")
+                    usage = usage_gate.GateDecision(True, visitor, 1, 1, 0, day, "correction_redeemed")
+                else:
+                    usage, claim_id = await run_in_threadpool(correction_rpc.reserve, visitor)
+                    if not usage.allowed:
+                        return JSONResponse(status_code=429, content=free_gate_payload(usage))
+            except (correction_rpc.CorrectionUnavailable, OSError):
+                raise HTTPException(status_code=503, detail="Correction accounting unavailable. No analysis started.") from None
+        else:
+            usage, blocked = await run_in_threadpool(_claim_or_block, request, "multi_photo_one_board")
+            if blocked is not None:
+                return blocked
         for i, (upload, path) in enumerate(zip(files, paths), 1):
             if item_kind == "processor":
                 from routes.processor_case import inspect_processor
@@ -414,7 +445,7 @@ async def analyze_board_case_route(
     if combined.get("status") == "case_identity_failed" or (combined.get("same_board_verification") or {}).get("block_reconciliation"):
         identity = combined.get("same_board_verification") or {}
         multiple = str(identity.get("status", "")).startswith("MULTIPLE_BOARDS")
-        return _attach_usage({
+        payload = {
             "status": "success",
             "mode": "multi_photo_identity_blocked",
             "photo_overlap_diagnostics": photo_overlap,
@@ -424,7 +455,19 @@ async def analyze_board_case_route(
             "combined": combined,
             "case_warning": ("Multiple boards detected. Start a separate case for each physical board."
                              if multiple else "Board identity needs clarification. Add clearer views of one board."),
-        }, usage)
+        }
+        if retry:
+            payload["correction"] = {"status": "used"}
+        elif review and claim_id and combined.get("status") == "case_identity_failed":
+            try:
+                offer = await run_in_threadpool(correction_rpc.issue, claim_id=claim_id,
+                    visitor=usage.visitor_id, identity=identity, view_digests=view_digests,
+                    view_modes=[(view.get("object_gate") or {}).get("mode") for view in results])
+            except correction_rpc.CorrectionUnavailable:
+                offer = None
+            if offer:
+                payload["correction"] = {"status": "available", **offer}
+        return _attach_usage(payload, usage)
     econ = _economics_payload(
         sell_whole_value=intact_sell_whole_value,
         partial_recovered_value=partial_recovered_value,
@@ -471,6 +514,8 @@ async def analyze_board_case_route(
         "views": results,
         "combined": combined,
     }
+    if retry:
+        payload["correction"] = {"status": "used"}
     return _attach_usage(payload, usage)
 
 

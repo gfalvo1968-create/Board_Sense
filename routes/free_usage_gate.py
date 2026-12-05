@@ -149,6 +149,28 @@ def _is_production() -> bool:
     return BOARD_SENSE_ENV == "production" or os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production"
 
 
+def _requires_persistent_ledger() -> bool:
+    # In correction review staging, EVERY non-tester route must share the
+    # same ledger. Falling back to JSON would create a second allowance.
+    return _is_production() or (
+        os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging"
+        and os.getenv("BOARD_SENSE_CORRECTION_REVIEW_ENABLED") == "true"
+    )
+
+
+def _ledger_configuration_valid() -> bool:
+    if not _supabase_ready() or not os.getenv("BOARD_SENSE_VISITOR_SALT", "").strip():
+        return False
+    if (os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging"
+            and os.getenv("BOARD_SENSE_CORRECTION_REVIEW_ENABLED") == "true"):
+        # The correction adapter validates the isolated URL, private keys,
+        # environment, and one-board limit. No legacy route may accidentally
+        # spend the production ledger during a misconfigured staging review.
+        from routes.correction_rpc import enabled
+        return enabled()
+    return True
+
+
 def _supabase_get_used(day: str, visitor: str) -> int:
     query = parse.urlencode({
         "select": "board_count",
@@ -253,13 +275,13 @@ def check_free_board_allowance(request: Request) -> GateDecision:
         return _tester_decision()
     day = _utc_day()
     visitor = _visitor_id(request)
-    if _is_production() and (not _supabase_ready() or not os.getenv("BOARD_SENSE_VISITOR_SALT", "").strip()):
+    if _requires_persistent_ledger() and not _ledger_configuration_valid():
         return _backend_unavailable(day, visitor)
     try:
         used = _supabase_get_used(day, visitor) if _supabase_ready() else _local_check(day, visitor)
     except Exception as exc:
         _LOG.warning("Daily usage check failed: %s (HTTP status: %s)", type(exc).__name__, getattr(exc, "code", "n/a"))
-        if _is_production():
+        if _requires_persistent_ledger():
             return _backend_unavailable(day, visitor)
         used = _local_check(day, visitor)
     remaining = max(0, DAILY_FREE_BOARD_LIMIT - used)
@@ -280,13 +302,13 @@ def record_free_board_use(request: Request, mode: str) -> GateDecision:
         return _tester_decision()
     day = _utc_day()
     visitor = _visitor_id(request)
-    if _is_production() and (not _supabase_ready() or not os.getenv("BOARD_SENSE_VISITOR_SALT", "").strip()):
+    if _requires_persistent_ledger() and not _ledger_configuration_valid():
         return _backend_unavailable(day, visitor)
     try:
         allowed, used = _supabase_claim(request, visitor) if _supabase_ready() else _local_claim(request, day, visitor, mode)
     except Exception as exc:
         _LOG.warning("Daily usage claim failed: %s (HTTP status: %s)", type(exc).__name__, getattr(exc, "code", "n/a"))
-        if _is_production():
+        if _requires_persistent_ledger():
             return _backend_unavailable(day, visitor)
         allowed, used = _local_claim(request, day, visitor, mode)
     return GateDecision(
