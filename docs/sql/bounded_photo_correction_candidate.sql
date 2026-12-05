@@ -127,6 +127,33 @@ revoke all on function public.redeem_board_correction_receipt(text,text,text[]) 
 grant execute on function public.reserve_board_correction_case(text,uuid) to service_role;
 grant execute on function public.issue_board_correction_receipt(uuid,text,text,text[],text[]) to service_role;
 grant execute on function public.redeem_board_correction_receipt(text,text,text[]) to service_role;
+-- Retain same-day records even after expiry/consumption to preserve the
+-- one-correction invariant. Only a backend maintenance job may purge prior
+-- UTC days. Bounded batches avoid holding an unbounded number of row locks.
+create index correction_reservations_day_idx
+  on board_correction_private.reservations(usage_date);
+grant delete on table board_correction_private.reservations to service_role;
+create function board_correction_private.purge_prior_day_reservations()
+returns integer
+language plpgsql security invoker set search_path = '' as $
+declare
+  removed integer;
+begin
+  delete from board_correction_private.reservations r
+    where r.claim_id in (
+      select old.claim_id from board_correction_private.reservations old
+        where old.usage_date < (clock_timestamp() at time zone 'UTC')::date
+        order by old.usage_date,old.claim_id
+        limit 1000 for update skip locked
+    );
+  get diagnostics removed = row_count;
+  return removed;
+end;
+$;
+revoke all on function board_correction_private.purge_prior_day_reservations()
+  from public, anon, authenticated;
+grant execute on function board_correction_private.purge_prior_day_reservations()
+  to service_role;
 commit;
 -- Before migration: test actual Postgres transactions, roles, concurrent
 -- requests, expiry, cleanup of private metadata (including consumed rows),
