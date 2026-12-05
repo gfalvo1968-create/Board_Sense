@@ -135,7 +135,7 @@ create index correction_reservations_day_idx
 grant delete on table board_correction_private.reservations to service_role;
 create function board_correction_private.purge_prior_day_reservations()
 returns integer
-language plpgsql security invoker set search_path = '' as $
+language plpgsql security invoker set search_path = '' as $$
 declare
   removed integer;
 begin
@@ -149,7 +149,7 @@ begin
   get diagnostics removed = row_count;
   return removed;
 end;
-$;
+$$;
 revoke all on function board_correction_private.purge_prior_day_reservations()
   from public, anon, authenticated;
 grant execute on function board_correction_private.purge_prior_day_reservations()
