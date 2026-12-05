@@ -72,3 +72,37 @@ class CorrectionRpcTests(unittest.TestCase):
         with patch.object(rpc, "_rpc", return_value="true"):
             with self.assertRaises(rpc.CorrectionUnavailable):
                 rpc.redeem(visitor="a"*32,receipt=receipt,submitted=views)
+
+    def test_all_quota_routes_fail_closed_on_invalid_review_configuration(self):
+        gate = rpc.gate
+        isolated = "https://aaaaaaaaaaaaaaaaaaaa.supabase.co"
+        flags = {"BOARD_SENSE_CORRECTION_REVIEW_ENABLED": "true",
+                 "RAILWAY_ENVIRONMENT_NAME": "staging", "BOARD_SENSE_ENV": "staging",
+                 "BOARD_SENSE_CORRECTION_ISOLATED_URL": isolated,
+                 "SUPABASE_URL": rpc._PRODUCTION_URL,
+                 "BOARD_SENSE_VISITOR_SALT": "x"*32,
+                 "BOARD_SENSE_CORRECTION_BINDING_KEY": "y"*32}
+        with patch.dict(os.environ, flags, clear=True), \
+             patch.object(gate,"SUPABASE_URL",rpc._PRODUCTION_URL), \
+             patch.object(gate,"DAILY_FREE_BOARD_LIMIT",1), \
+             patch.object(gate,"_supabase_ready",return_value=True), \
+             patch.object(gate,"_is_authorized_tester",return_value=False), \
+             patch.object(gate,"_visitor_id",return_value="a"*32), \
+             patch.object(gate,"_supabase_get_used") as read, \
+             patch.object(gate,"_supabase_claim") as claim, \
+             patch.object(gate,"_local_check") as local_read, \
+             patch.object(gate,"_local_claim") as local_claim:
+            self.assertFalse(rpc.enabled())
+            self.assertEqual(gate.check_free_board_allowance(None).reason,"usage_backend_unavailable")
+            self.assertEqual(gate.record_free_board_use(None,"single_board").reason,"usage_backend_unavailable")
+            for mocked in (read,claim,local_read,local_claim):
+                mocked.assert_not_called()
+            with patch.dict(os.environ,{"SUPABASE_URL":isolated}), \
+                 patch.object(gate,"SUPABASE_URL",isolated):
+                self.assertTrue(rpc.enabled())
+                read.side_effect=TimeoutError
+                claim.side_effect=TimeoutError
+                self.assertEqual(gate.check_free_board_allowance(None).reason,"usage_backend_unavailable")
+                self.assertEqual(gate.record_free_board_use(None,"multi_photo_one_board").reason,"usage_backend_unavailable")
+                local_read.assert_not_called()
+                local_claim.assert_not_called()
