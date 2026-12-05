@@ -5,6 +5,10 @@ on:
       - 'docs/sql/bounded_photo_correction_candidate.sql'
       - 'tests/sql/test_bounded_photo_correction.sql'
       - 'tests/sql/test_correction_concurrency.sh'
+      - 'tests/verify_correction_postgrest.py'
+      - 'routes/correction_rpc.py'
+      - 'routes/free_usage_gate.py'
+      - 'main.py'
       - '.github/workflows/correction-postgres-review.yml'
       - 'supabase/migrations/20261006160000_harden_existing_board_usage_claim.sql'
 jobs:
@@ -12,13 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    timeout-minutes: 5
+    timeout-minutes: 12
     services:
       postgres:
         image: postgres:17.11
         env:
           POSTGRES_DB: correction_review
           POSTGRES_PASSWORD: disposable-ci-only
+        ports:
+          - 127.0.0.1:55432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d correction_review"
           --health-interval 5s
@@ -38,3 +44,28 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/sql/test_correction_concurrency.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install integration dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Exercise real REST gateway and case route
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          CORRECTION_DISPOSABLE_CI: 'yes'
+        run: |
+          set -euo pipefail
+          docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d correction_review -c "CREATE ROLE authenticator LOGIN NOINHERIT PASSWORD 'disposable-auth-only'; GRANT anon, authenticated, service_role TO authenticator;"
+          docker run --rm -d --name correction-review-rest --network host \
+            -e PGRST_DB_URI=postgres://authenticator:disposable-auth-only@127.0.0.1:55432/correction_review \
+            -e PGRST_DB_SCHEMAS=public -e PGRST_DB_ANON_ROLE=anon \
+            -e PGRST_JWT_SECRET=disposable-correction-review-only-32bytes \
+            -e PGRST_SERVER_HOST=127.0.0.1 -e PGRST_SERVER_PORT=33000 \
+            postgrest/postgrest:v12.2.3
+          trap 'docker stop correction-review-rest >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:33000/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:33000/ >/dev/null
+          python tests/verify_correction_postgrest.py
