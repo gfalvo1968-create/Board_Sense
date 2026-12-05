@@ -22,6 +22,7 @@ on:
       - 'tests/test_correction_ledger.py'
       - 'routes/correction_rpc.py'
       - 'tests/test_correction_rpc.py'
+      - 'tests/test_correction_api.py'
       - 'requirements.txt'
       - 'requirements-dev.txt'
       - 'tests/test_spike_glass_registration.py'
