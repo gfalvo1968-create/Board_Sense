@@ -4,6 +4,7 @@ on:
     paths:
       - 'docs/sql/bounded_photo_correction_candidate.sql'
       - 'tests/sql/test_bounded_photo_correction.sql'
+      - 'tests/sql/test_correction_concurrency.sh'
       - '.github/workflows/correction-postgres-review.yml'
       - 'supabase/migrations/20261006160000_harden_existing_board_usage_claim.sql'
 jobs:
@@ -33,3 +34,7 @@ jobs:
         run: |
           docker cp "$GITHUB_WORKSPACE/." "$PG_CONTAINER:/review"
           docker exec "$PG_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d correction_review -f /review/tests/sql/test_bounded_photo_correction.sql
+      - name: Exercise 16 independent database connections per transaction
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/sql/test_correction_concurrency.sh
