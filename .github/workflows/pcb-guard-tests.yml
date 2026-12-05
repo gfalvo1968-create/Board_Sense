@@ -20,6 +20,8 @@ on:
       - 'tests/test_correction_policy.py'
       - 'tests/support_correction_ledger.py'
       - 'tests/test_correction_ledger.py'
+      - 'routes/correction_rpc.py'
+      - 'tests/test_correction_rpc.py'
       - 'requirements.txt'
       - 'requirements-dev.txt'
       - 'tests/test_spike_glass_registration.py'
