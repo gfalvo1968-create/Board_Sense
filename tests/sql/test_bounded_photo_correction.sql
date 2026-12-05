@@ -68,3 +68,49 @@ begin
 end;
 $$;
 reset role;
+
+-- Synthetic previous-day claim and expired current-day receipt. Cleanup must
+-- never delete the current-day one-use marker or the underlying usage rows.
+insert into public.board_sense_public_daily_usage(usage_date,visitor_hash,board_count)
+values ((clock_timestamp() at time zone 'UTC')::date-1,repeat('9',32),1);
+insert into board_correction_private.reservations
+  (claim_id,visitor_hash,usage_date,receipt_digest,retained,rejected,expires_at)
+values ('00000000-0000-4000-8000-000000000009',repeat('9',32),
+        (clock_timestamp() at time zone 'UTC')::date-1,repeat('9',64),
+        array[repeat('1',64),repeat('2',64)],array[repeat('3',64)],
+        clock_timestamp()-interval '1 day');
+set role service_role;
+do $$
+declare
+  v text := repeat('8',32);
+  claim uuid := '00000000-0000-4000-8000-000000000008';
+  token text := repeat('8',64);
+  result record;
+begin
+  select * into result from public.reserve_board_correction_case(v,claim);
+  if result.allowed is not true then raise exception 'Expiry fixture claim failed'; end if;
+  if public.issue_board_correction_receipt(claim,v,token,array[repeat('1',64),repeat('2',64)],array[repeat('3',64)]) is null
+    then raise exception 'Expiry fixture issuance failed'; end if;
+  update board_correction_private.reservations set expires_at=clock_timestamp()-interval '1 second' where claim_id=claim;
+  if public.redeem_board_correction_receipt(v,token,array[repeat('1',64),repeat('2',64),repeat('4',64)])
+    then raise exception 'Expired receipt redeemed'; end if;
+  if board_correction_private.purge_prior_day_reservations()<>1
+    then raise exception 'Cleanup count incorrect'; end if;
+  if board_correction_private.purge_prior_day_reservations()<>0
+    then raise exception 'Cleanup removed current-day rows'; end if;
+  if not exists(select 1 from board_correction_private.reservations where claim_id=claim)
+    then raise exception 'Expired same-day receipt marker deleted'; end if;
+  if public.issue_board_correction_receipt(claim,v,repeat('7',64),array[repeat('1',64),repeat('2',64)],array[repeat('3',64)]) is not null
+    then raise exception 'Expiry allowed reissue'; end if;
+  if (select board_count from public.board_sense_public_daily_usage where visitor_hash=repeat('9',32))<>1
+    then raise exception 'Cleanup altered original daily ledger'; end if;
+end;
+$$;
+reset role;
+do $$
+begin
+  if has_function_privilege('anon','board_correction_private.purge_prior_day_reservations()','EXECUTE')
+     or has_function_privilege('authenticated','board_correction_private.purge_prior_day_reservations()','EXECUTE')
+  then raise exception 'Public cleanup privilege leak'; end if;
+end;
+$$;
