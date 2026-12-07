@@ -29,7 +29,7 @@ def large_package_leads(image, mask):
         contours,_=cv2.findContours(binary,cv2.RETR_LIST,cv2.CHAIN_APPROX_SIMPLE)
         for c in sorted(contours,key=cv2.contourArea,reverse=True)[:180]:
             a=cv2.contourArea(c);x,y,bw,bh=cv2.boundingRect(c)
-            if not (.008<=a/area<=.30 and a/max(1,bw*bh)>=.78 and min(bw,bh)>=32 and max(bw,bh)/min(bw,bh)<=1.85):continue
+            if not (.008<=a/area<=.30 and a/max(1,bw*bh)>=.84 and min(bw,bh)>=32 and max(bw,bh)/min(bw,bh)<=1.85):continue
             if x<3 or y<3 or x+bw>sw-3 or y+bh>sh-3:continue
             box=dict(x=x,y=y,w=bw,h=bh)
             if not region_on_board(m,box,minimum_coverage=.90):continue
