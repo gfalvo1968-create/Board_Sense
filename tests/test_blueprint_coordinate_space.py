@@ -1,10 +1,17 @@
+import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest.mock import patch
 import base64
 import cv2
 import numpy as np
 from routes import board_blueprint as bp
 
-def test_blueprint_coordinate_space(tmp_path):
+class BlueprintCoordinateSpaceTests(unittest.TestCase):
+ def test_blueprint_coordinate_space(self):
+  with TemporaryDirectory() as directory:
+   self.check_coordinates(Path(directory))
+ def check_coordinates(self, tmp_path):
     source = np.full((900, 1800, 3), 80, dtype=np.uint8)
     photo = tmp_path / "board.jpg"
     assert cv2.imwrite(str(photo), source)
