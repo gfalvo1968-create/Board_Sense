@@ -10,7 +10,7 @@ def boundary_proposals(gray, mask):
     if lines is None:return []
     vs,hs=[],[]
     short=min(h,w)
-    for x1,y1,x2,y2 in lines[:,0]:
+    for x1,y1,x2,y2 in np.asarray(lines).reshape(-1,4):
         dx,dy=abs(x2-x1),abs(y2-y1)
         if max(dx,dy)<max(28,short*.035) or min(dx,dy)/max(dx,dy)>.10:continue
         if dy>dx:vs.append((round((x1+x2)/2),round(min(y1,y2)),round(max(y1,y2))))
@@ -32,7 +32,7 @@ def boundary_proposals(gray, mask):
             bw=xx-x
             if not 45<=bw<=short*.45:continue
             y=min(a,aa);end=max(b,bb);bh=end-y
-            if not .65<=bw/bh<=1.6 or max(0,min(b,bb)-max(a,aa))<.35*bh:continue
+            if bh<40 or not .65<=bw/bh<=1.6 or max(0,min(b,bb)-max(a,aa))<.35*bh:continue
             if not .008<=bw*bh/area<=.30:continue
             def edge_near(t):
                 opts=[(min(xx,q)-max(x,p),abs(z-t),z) for z,p,q in hs if abs(z-t)<=bw*.18 and min(xx,q)-max(x,p)>=bw*.30]
