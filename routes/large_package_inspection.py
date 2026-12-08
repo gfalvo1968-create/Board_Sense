@@ -2,6 +2,7 @@
 import cv2
 import numpy as np
 from routes.board_region import region_on_board
+from routes.package_boundary_inspection import boundary_proposals
 
 LABEL = "Large package face / inspection candidate"
 
@@ -54,8 +55,16 @@ def large_package_leads(image, mask):
     def overlap(a,b):
         i=max(0,min(a['x']+a['w'],b['x']+b['w'])-max(a['x'],b['x']))*max(0,min(a['y']+a['h'],b['y']+b['h'])-max(a['y'],b['y']))
         return i/max(1,min(a['w']*a['h'],b['w']*b['h']))
+    # Boundary-based leads may bridge a local hole in the inspection mask.
+    # Never modify that mask, the scored component regions, or the frame gate.
+    boundary=[]
+    for x,y,bw,bh in boundary_proposals(gray,m):
+        x0,y0=round(x*w/sw),round(y*h/sh)
+        x1,y1=min(w,round((x+bw)*w/sw)),min(h,round((y+bh)*h/sh))
+        boundary.append(dict(type=LABEL,x=x0,y=y0,w=x1-x0,h=y1-y0,
+            confidence=None,inspection_only=True,geometry_guard="Opposing package-like boundaries and surrounding PCB support; inspect face and markings. Not a verified IC, grade or metal claim."))
     selected=[]
-    for r in sorted(candidates,key=lambda q:q['w']*q['h'],reverse=True):
+    for r in boundary+sorted(candidates,key=lambda q:q['w']*q['h'],reverse=True):
         if any(overlap(r,k)>.65 for k in selected):continue
         selected.append(r)
         if len(selected)>=4:break
