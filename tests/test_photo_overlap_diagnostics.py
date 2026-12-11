@@ -6,6 +6,7 @@ identity, even when two photos contain many geometrically aligned features.
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -71,6 +72,28 @@ class PhotoOverlapDiagnosticTests(unittest.TestCase):
         self.assertEqual(result["status"], "diagnostic_only")
         self.assertEqual(result["pairs"][0]["status"], "inconclusive")
         self.assertFalse(result["pairs"][0]["independent_physical_identity_verified"])
+
+    @unittest.skipUnless(hasattr(cv2, "SIFT_create"), "SIFT unavailable")
+    def test_sift_fallback_is_inspection_only(self):
+        from routes import photo_overlap_diagnostics as diagnostic
+        image = patterned_board(41)
+        shifted = cv2.warpAffine(image, cv2.getRotationMatrix2D((500,350), 8, .95), (1000,700))
+        original = diagnostic._pair
+        def force_fallback(a, b, sift=False):
+            if not sift:
+                return {"status": "inconclusive", "independent_physical_identity_verified": False}
+            return original(a,b,sift=True)
+        with tempfile.TemporaryDirectory() as directory:
+            a, b = Path(directory) / "a.png", Path(directory) / "b.png"
+            cv2.imwrite(str(a), image)
+            cv2.imwrite(str(b), shifted)
+            with patch.object(diagnostic, "_pair", side_effect=force_fallback):
+                result = examine_photo_overlap([a,b])
+        secondary = result["pairs"][0]["sift_registration"]
+        self.assertEqual(secondary["status"], "overlapping_view_candidate")
+        self.assertFalse(secondary["independent_physical_identity_verified"])
+        self.assertFalse(result["independent_physical_identity_verified"])
+        self.assertNotIn("grade", result)
 
     def test_blank_photo_reports_inconclusive_without_proving_difference(self):
         with tempfile.TemporaryDirectory() as directory:
