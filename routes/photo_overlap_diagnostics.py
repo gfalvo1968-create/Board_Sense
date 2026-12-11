@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 
-def _features(path):
+def _features(path, sift=False):
     image = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
     if image is None:
         return None
@@ -21,19 +21,20 @@ def _features(path):
     scale = min(1.0, 1050.0 / max(w, h))
     if scale < 1:
         image = cv2.resize(image, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
-    detector = cv2.ORB_create(nfeatures=1400, scaleFactor=1.2, nlevels=8, fastThreshold=12)
+    detector = (cv2.SIFT_create(nfeatures=1800) if sift else
+                cv2.ORB_create(nfeatures=1400, scaleFactor=1.2, nlevels=8, fastThreshold=12))
     keypoints, descriptors = detector.detectAndCompute(image, None)
     if descriptors is None or len(keypoints) < 30:
         return None
     return keypoints, descriptors, (image.shape[1], image.shape[0])
 
 
-def _pair(a, b):
+def _pair(a, b, sift=False):
     if a is None or b is None:
         return {"status": "insufficient_image_features", "independent_physical_identity_verified": False}
     keypoints_a, desc_a, (wa, ha) = a
     keypoints_b, desc_b, (wb, hb) = b
-    matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+    matcher = cv2.BFMatcher(cv2.NORM_L2 if sift else cv2.NORM_HAMMING)
     forward = matcher.knnMatch(desc_a, desc_b, k=2)
     reverse = matcher.knnMatch(desc_b, desc_a, k=2)
 
@@ -167,6 +168,19 @@ def examine_photo_overlap(paths):
             else:
                 pairs.append({"views": [i + 1, j + 1], **_pair(features[i], features[j])})
         duplicates = [p["views"] for p in pairs if p.get("exact_duplicate")]
+        # Bounded secondary matching: cache at most six SIFT feature sets.
+        # This is inspection only, never authorization to reconcile.
+        if not duplicates and hasattr(cv2, 'SIFT_create'):
+            pending = [p for p in pairs if p['status'] != 'overlapping_view_candidate']
+            if pending:
+                try:
+                    indices = sorted({i for p in pending for i in p['views']})
+                    secondary = {i: _features(sampled_paths[i-1], sift=True) for i in indices}
+                    for p in pending:
+                        i, j = p['views']
+                        p['sift_registration'] = _pair(secondary[i], secondary[j], sift=True)
+                except (cv2.error, ValueError, TypeError, AttributeError):
+                    pass
         # Optional high-detail inspection; never interfere with duplicate detection
         # or the identity gate if the experimental detector cannot run.
         if not duplicates:
