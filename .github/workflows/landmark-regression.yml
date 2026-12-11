@@ -5,6 +5,8 @@ on:
       - review/large-package-inspection
     paths:
       - 'routes/landmark_registration.py'
+      - 'routes/photo_overlap_diagnostics.py'
+      - 'tests/test_photo_overlap_diagnostics.py'
       - 'routes/physical_layout_registration.py'
       - 'tests/test_landmark_registration_regression.py'
       - '.github/workflows/landmark-regression.yml'
@@ -20,5 +22,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install numpy opencv-python-headless
+      - run: python -m pip install numpy opencv-python-headless pillow
       - run: python -m unittest discover -s tests -p test_landmark_registration_regression.py -v
+      - run: python -m unittest discover -s tests -p test_photo_overlap_diagnostics.py -v
