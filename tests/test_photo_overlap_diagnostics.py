@@ -98,7 +98,7 @@ class PhotoOverlapDiagnosticTests(unittest.TestCase):
     def test_glass_asymmetric_overlap_is_inspection_only(self):
         from routes.spike_glass_registration import compare
         rng = np.random.default_rng(42)
-        points = rng.uniform(100, 540, (100, 2)).astype(np.float32)
+        points = np.float32([(x,y) for x in np.linspace(100,540,10) for y in np.linspace(100,540,10)])
         mapped = points - 50
         descriptors = rng.normal(size=(100,128)).astype(np.float32)
         a = ([cv2.KeyPoint(float(x),float(y),3) for x,y in points],
@@ -106,7 +106,7 @@ class PhotoOverlapDiagnosticTests(unittest.TestCase):
         b = ([cv2.KeyPoint(float(x),float(y),3) for x,y in mapped],
              descriptors.copy(), np.full((600,600),255,np.uint8))
         result = compare(a,b)
-        self.assertTrue(result["closeup_overlap_candidate"])
+        self.assertTrue(result.get("closeup_overlap_candidate"), result)
         self.assertEqual(result["status"], "inconclusive")
         self.assertFalse(result["independent_physical_identity_verified"])
         self.assertTrue(result["inspection_only"])
