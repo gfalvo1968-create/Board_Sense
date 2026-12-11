@@ -95,6 +95,31 @@ class PhotoOverlapDiagnosticTests(unittest.TestCase):
         self.assertFalse(result["independent_physical_identity_verified"])
         self.assertNotIn("grade", result)
 
+    def test_glass_asymmetric_overlap_is_inspection_only(self):
+        from routes.spike_glass_registration import compare
+        rng = np.random.default_rng(42)
+        points = rng.uniform(100, 540, (100, 2)).astype(np.float32)
+        mapped = points - 50
+        descriptors = rng.normal(size=(100,128)).astype(np.float32)
+        a = ([cv2.KeyPoint(float(x),float(y),3) for x,y in points],
+             descriptors, np.full((1000,1000),255,np.uint8))
+        b = ([cv2.KeyPoint(float(x),float(y),3) for x,y in mapped],
+             descriptors.copy(), np.full((600,600),255,np.uint8))
+        result = compare(a,b)
+        self.assertTrue(result["closeup_overlap_candidate"])
+        self.assertEqual(result["status"], "inconclusive")
+        self.assertFalse(result["independent_physical_identity_verified"])
+        self.assertTrue(result["inspection_only"])
+        # Missing features must be distinguished from a failed match.
+        missing = compare(a,None)
+        self.assertEqual(missing["feature_availability"], [True,False])
+        self.assertNotIn("closeup_overlap_candidate", missing)
+        # Unrelated geometry with identical descriptors is not enough.
+        shuffled = mapped[rng.permutation(len(mapped))]
+        c = ([cv2.KeyPoint(float(x),float(y),3) for x,y in shuffled],
+             descriptors.copy(), b[2])
+        self.assertNotIn("closeup_overlap_candidate", compare(a,c))
+
     def test_blank_photo_reports_inconclusive_without_proving_difference(self):
         with tempfile.TemporaryDirectory() as directory:
             a, b = Path(directory) / "a.png", Path(directory) / "b.png"
