@@ -23,6 +23,8 @@ def features(path):
 def compare(a,b):
     result = {"status":"inconclusive","inspection_only":True,"independent_physical_identity_verified":False}
     if a is None or b is None:
+        result["reason"] = "missing_or_insufficient_masked_features"
+        result["feature_availability"] = [a is not None, b is not None]
         return result
     ka,da,ma = a
     kb,db,mb = b
@@ -33,6 +35,7 @@ def compare(a,b):
     pairs = [(i,j) for i,j in f.items() if r.get(j)==i]
     result["mutual_matches"] = len(pairs)
     if len(pairs)<24:
+        result["reason"] = "insufficient_mutual_matches"
         return result
     pa = np.float32([ka[i].pt for i,j in pairs])
     pb = np.float32([kb[j].pt for i,j in pairs])
@@ -46,8 +49,15 @@ def compare(a,b):
         return result
     coverage = [cv2.contourArea(cv2.convexHull(p[keep]))/max(1,cv2.countNonZero(m)) for p,m in ((pa,ma),(pb,mb))]
     result["coverage"] = [round(x,3) for x in coverage]
+    # Asymmetric coverage can indicate a crop of a larger view.
+    # Keep this separate from full overlap and never grant identity authority.
+    if n>=80 and n/len(pairs)>=.85 and min(coverage)>=.12 and max(coverage)>=.45 and min(coverage)<.25:
+        result["closeup_overlap_candidate"] = True
+        result["closeup_inspection_targets"] = select_inspection_targets(pa[keep],pb[keep],ma,mb)
+    result["reason"] = "coverage_or_inlier_fraction_below_full_overlap_threshold"
     if n/len(pairs)>=.68 and min(coverage)>=.25:
         result["status"] = "same_face_overlap_candidate"
+        result["reason"] = "full_overlap_criteria_met"
         result["inspection_targets"] = select_inspection_targets(pa[keep],pb[keep],ma,mb)
     return result
 

@@ -1,0 +1,27 @@
+name: Staging landmark regression
+on:
+  push:
+    branches:
+      - review/large-package-inspection
+    paths:
+      - 'routes/landmark_registration.py'
+      - 'routes/photo_overlap_diagnostics.py'
+      - 'tests/test_photo_overlap_diagnostics.py'
+      - 'routes/physical_layout_registration.py'
+      - 'tests/test_landmark_registration_regression.py'
+      - '.github/workflows/landmark-regression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install numpy opencv-python-headless pillow
+      - run: python -m unittest discover -s tests -p test_landmark_registration_regression.py -v
+      - run: python -m unittest discover -s tests -p test_photo_overlap_diagnostics.py -v

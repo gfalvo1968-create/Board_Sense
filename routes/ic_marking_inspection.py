@@ -41,17 +41,24 @@ def interpret_markings(text):
                       "basis":"historical prefix from user research notes; nonexclusive"}
                 if hint not in hints:
                     hints.append(hint)
-    return {"status":"candidates" if codes else "unresolved",
+    names = {"AMD":"AMD","NEC":"NEC","INTEL":"Intel","LATTICE":"Lattice","MOTOROLA":"Motorola","TOSHIBA":"Toshiba","SAMSUNG":"Samsung"}
+    tokens = set(re.findall(r"[A-Z0-9]+", " ".join(lines).upper()))
+    maker_text = [names[k] for k in names if k in tokens]
+    # Short numeric or mixed lot strings alone are not reliable part evidence.
+    longer_codes = [code for code in codes if len(code)>=5 and any(ch.isalpha() for ch in code)]
+    readability = "text_candidates" if maker_text or longer_codes else "insufficient"
+    return {"status":"candidates" if codes or maker_text else "unresolved",
+            "marking_readability":readability,"manufacturer_text_candidates":maker_text,
             "observed_lines":lines,"possible_device_or_lot_codes":codes[:20],
             "possible_year_week_codes":possible_dates[:12],"manufacturer_prefix_hints":hints[:12],
             "inspection_only":True,"manufacturer_verified":False,"exact_part_verified":False,
             "next_step":"Compare readable logo, package, pin count and circuit context with the official manufacturer marking guide and datasheet."}
 
 def inspect_ic_markings(image_path):
-    """One bounded OCR pass on an explicitly selected semiconductor close-up."""
+    """At most two local OCR passes on an explicitly selected chip close-up."""
     import io, os, shutil, subprocess
-    from PIL import Image, ImageOps
-    unavailable={"status":"unavailable","inspection_only":True,
+    from PIL import Image, ImageOps, ImageEnhance
+    unavailable={"status":"unavailable","inspection_only":True,"marking_readability":"unavailable",
                  "manufacturer_verified":False,"exact_part_verified":False}
     binary=shutil.which("tesseract")
     if not binary:
@@ -60,12 +67,24 @@ def inspect_ic_markings(image_path):
         with Image.open(image_path) as original:
             image=ImageOps.exif_transpose(original).convert("L")
             image.thumbnail((1600,1600))
-            image=ImageOps.autocontrast(image)
+        base=ImageOps.autocontrast(image,cutoff=1)
+        enhanced=ImageEnhance.Contrast(base).enhance(1.7)
+        texts=[]
+        for view,psm in [(base,"6"),(enhanced,"11")]:
             buffer=io.BytesIO()
-            image.save(buffer,format="PNG")
-        proc=subprocess.run([binary,"stdin","stdout","-l","eng","--psm","6","tsv"],
-                            input=buffer.getvalue(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                            timeout=3,check=True,env={**os.environ,"OMP_THREAD_LIMIT":"1"})
-        return interpret_markings(_trusted_text(proc.stdout.decode("utf-8",errors="replace")))
-    except (OSError,ValueError,subprocess.SubprocessError):
+            view.save(buffer,format="PNG")
+            try:
+                proc=subprocess.run([binary,"stdin","stdout","-l","eng","--psm",psm,"tsv"],
+                                    input=buffer.getvalue(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                                    timeout=3,check=True,env={**os.environ,"OMP_THREAD_LIMIT":"1"})
+            except (OSError,subprocess.SubprocessError):
+                continue
+            texts.append(_trusted_text(proc.stdout.decode("utf-8",errors="replace")))
+        if not texts:
+            return unavailable
+        result=interpret_markings("\n".join(dict.fromkeys(texts)))
+        if result["marking_readability"]=="insufficient":
+            result["next_step"]="Markings are not readable enough for identification. Photograph one chip face straight-on with angled diffuse light and no glare."
+        return result
+    except (OSError,ValueError):
         return unavailable
