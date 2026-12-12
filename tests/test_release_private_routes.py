@@ -11,6 +11,7 @@ class PrivateRouteTest(unittest.TestCase):
                   and node.func.attr == "mount"
                   and node.args and isinstance(node.args[0], ast.Constant)]
         self.assertNotIn("/blueprints", mounts)
+        self.assertNotIn("/multi-board-crops", mounts)
         self.assertIn("/Static", mounts)
 
 if __name__ == "__main__":
