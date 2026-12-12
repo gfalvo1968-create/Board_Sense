@@ -15,3 +15,6 @@ jobs:
           python-version: '3.12'
       - run: pip install fastapi httpx pillow opencv-python-headless numpy
       - run: python -m unittest discover -s tests -p test_release_private_*.py -v
+
+      - name: Inventory tracked static assets
+        run: git ls-files -- Static/ Data/Images/ Data/Blueprints/
