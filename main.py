@@ -52,7 +52,7 @@ MULTI_BOARD_CROP_DIR = IMAGE_DIR / "multi_board_crops"
 MULTI_BOARD_CROP_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/Static", StaticFiles(directory=STATIC_DIR), name="Static")
 # Generated blueprints are delivered inline; never mount their storage publicly.
-app.mount("/multi-board-crops", StaticFiles(directory=MULTI_BOARD_CROP_DIR), name="multi-board-crops")
+# Do not expose generated customer crop files through public static routes.
 app.include_router(grade_router)
 app.include_router(irm_router)
 app.include_router(market_router)
