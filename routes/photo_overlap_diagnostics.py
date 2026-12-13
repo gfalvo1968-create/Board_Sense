@@ -155,19 +155,21 @@ def examine_photo_overlap(paths):
         digests = [_file_digest(path) for path in sampled_paths]
         # Avoid manufacturing hundreds of impressive "landmarks" from an
         # identical upload: identical file bytes are not independent evidence.
+        visual_duplicates = {tuple(pair) for pair in near_identical_jpeg_pairs(sampled_paths)}
         features = [_features(path) for path in sampled_paths]
         pairs = []
         for i, j in combinations(range(len(features)), 2):
-            if digests[i] == digests[j]:
+            if digests[i] == digests[j] or (i + 1, j + 1) in visual_duplicates:
                 pairs.append({
                     "views": [i + 1, j + 1],
                     "status": "duplicate_upload",
-                    "exact_duplicate": True,
+                    "exact_duplicate": digests[i] == digests[j],
+                    "visual_duplicate_candidate": (i + 1, j + 1) in visual_duplicates,
                     "independent_physical_identity_verified": False,
                 })
             else:
                 pairs.append({"views": [i + 1, j + 1], **_pair(features[i], features[j])})
-        duplicates = [p["views"] for p in pairs if p.get("exact_duplicate")]
+        duplicates = [p["views"] for p in pairs if p["status"] == "duplicate_upload"]
         # Bounded secondary matching: cache at most six SIFT feature sets.
         # This is inspection only, never authorization to reconcile.
         if not duplicates and hasattr(cv2, 'SIFT_create'):
