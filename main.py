@@ -27,7 +27,7 @@ app.add_middleware(UploadBodyLimitMiddleware)
 app.add_middleware(OriginProtectionMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app", "https://scrap-radar-family-phase7c-test-41hvukscy.vercel.app"],
+    allow_origins=["https://gfalvo1968-create.github.io", "https://boardsense.scrapradarfamily.com", "https://scrap-radar-family-phase7c-test.vercel.app", "https://scrap-radar-family-phase7c-git-c1888f-gfalvo1968-1124s-projects.vercel.app"],
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
