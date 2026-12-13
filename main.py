@@ -252,6 +252,21 @@ async def analyze_board_case_route(
         return {"status": "error", "message": "Choose between 2 and 6 photos of the same board."}
     results = []
     with validated_board_images(files, IMAGE_DIR) as paths:
+        if item_kind == "auto":
+            from routes.free_usage_gate import _is_authorized_tester
+            from routes.photo_overlap_diagnostics import exact_duplicate_pairs, near_identical_jpeg_pairs
+            if _is_authorized_tester(request):
+                exact = exact_duplicate_pairs(paths)
+                visual = near_identical_jpeg_pairs(paths)
+                duplicates = sorted({tuple(pair) for pair in exact + visual})
+                if duplicates:
+                    return JSONResponse(status_code=422, content={
+                        "status": "duplicate_photos",
+                        "message": "Repeated or visually near-identical photos detected. Replace the later view with a distinct photograph.",
+                        "duplicate_photo_pairs": [list(pair) for pair in duplicates],
+                        "replace_views": sorted({pair[1] for pair in duplicates}),
+                        "allowance_consumed": False,
+                    })
         usage, blocked = _claim_or_block(request, "multi_photo_one_board")
         if blocked is not None:
             return blocked
