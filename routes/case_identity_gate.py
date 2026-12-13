@@ -56,7 +56,7 @@ def _connected_component(nodes, edges, start):
 
 def verify_same_board(results, operator_confirmed=False):
     n = len(results or [])
-    version = "SPIKE Same-Board Verification Gate v1.1"
+    version = "SPIKE Same-Board Verification Gate v1.2 conservative"
     if n < 2:
         return {
             "version": version,
@@ -251,30 +251,13 @@ def verify_same_board(results, operator_confirmed=False):
             "rule": "High-confidence same-board identity requires compatible physical evidence connecting every usable whole-board view in the case.",
         }
 
-    if positive_geometry:
-        status = "PROBABLY_SAME_BOARD"
-        conf = min(94, 84 + min(10, (len(whole_views) - 2) * 3 + compatible_pairs))
-        if semantic_conflict:
-            reasons.append("Conflicting classifier labels were treated as view-role differences because coherent whole-board geometry positively links the complete usable-view set.")
-        reasons.append("All usable whole-board views belong to one connected compatibility cluster with no corroborated physical outlier.")
-        next_step = "No extra identity photo required unless a later view introduces a physical contradiction."
-    elif uncertain_physical or semantic_conflict or len(unique) > 1:
-        status = "IDENTITY_UNCERTAIN"
-        conf = 50 if uncertain_physical and len(whole_views) <= 2 else (55 if uncertain_physical else 60)
-        reasons.append("SPIKE will not grant high combined confidence until board identity is better established.")
-        next_step = "Add one clear full-board photo that shows the complete board outline, mounting holes, and major connector positions."
-    else:
-        status = "PROBABLY_SAME_BOARD"
-        conf = 82
-        reasons.append("No strong cross-view family or corroborated physical-geometry contradiction was found.")
-        next_step = "No extra identity photo required unless the case result remains otherwise uncertain."
-
+    # Compatibility is not a positive physical identity match.
     return {
         "version": version,
-        "status": status,
-        "same_board": True if status == "PROBABLY_SAME_BOARD" else None,
-        "confidence": conf,
-        "block_reconciliation": False,
+        "status": "IDENTITY_UNCERTAIN",
+        "same_board": None,
+        "confidence": 0,
+        "block_reconciliation": True,
         "families": families,
         "whole_view_count": len(whole_views),
         "whole_view_indices": whole_views,
@@ -282,10 +265,10 @@ def verify_same_board(results, operator_confirmed=False):
         "conflict_graph": conflict_graph,
         "conflicting_views": sorted(conflict_views),
         "semantic_conflict": semantic_conflict,
-        "identity_next_step": next_step,
-        "reasons": reasons,
-        "positive_geometry_evidence": positive_geometry,
+        "positive_geometry_evidence": False,
         "coherent_geometry": coherent_geometry,
         "coherence_coverage": coherence_coverage,
-        "rule": "Compatible geometry must connect the complete usable whole-board set; semantic labels, color, and one matching pair alone are not proof.",
+        "identity_next_step": "Separate different boards. If every photo truly shows one physical board, use explicit operator confirmation.",
+        "reasons": reasons + ["Generic geometry compatibility does not establish physical identity."],
+        "rule": "Automatic reconciliation requires positive physical matching evidence, not merely absence of contradiction.",
     }
