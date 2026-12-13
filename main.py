@@ -265,10 +265,23 @@ async def analyze_board_case_route(
             result["view_number"] = i
             result["spike_evidence"] = ({"identity_basis": "USER_SELECTED_COMPONENT", "whole_board_valuation": False} if item_kind == "processor" else build_evidence_packet(result))
             results.append(result)
+        overlap = None
+        if item_kind == "auto":
+            from routes.free_usage_gate import _is_authorized_tester
+            if _is_authorized_tester(request):
+                try:
+                    from routes.photo_overlap_diagnostics import examine_photo_overlap
+                    overlap = examine_photo_overlap(paths)
+                except Exception:
+                    # Optional inspection must not alter the existing identity gate.
+                    overlap = {"status": "unavailable", "pairs": [],
+                               "independent_physical_identity_verified": False}
     if item_kind == "processor":
         from routes.processor_case import processor_case
         return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
     combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
+    if overlap is not None:
+        combined["photo_overlap_diagnostics"] = overlap
     if combined.get("status") == "case_identity_failed" or (combined.get("same_board_verification") or {}).get("block_reconciliation"):
         identity = combined.get("same_board_verification") or {}
         multiple = str(identity.get("status", "")).startswith("MULTIPLE_BOARDS")
