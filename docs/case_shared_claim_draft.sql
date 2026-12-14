@@ -27,7 +27,13 @@ begin
  country_code=coalesce(u.country_code,excluded.country_code),
  region_code=coalesce(u.region_code,excluded.region_code),
  city_name=coalesce(u.city_name,excluded.city_name)
+ where u.board_count<p_limit
  returning u.board_count into used_count;
+ if not found then
+   select coalesce(max(u.board_count),0) into used_count
+   from public.board_sense_public_daily_usage u where u.visitor_hash=p_visitor_hash and u.usage_date=d;
+   return query select false,used_count; return;
+ end if;
  return query select true,used_count;
 end; $$;
 revoke all on function public.claim_board_sense_free_use(text,integer,text,text,text,text) from public,anon,authenticated;
