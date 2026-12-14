@@ -14,7 +14,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -r requirements.txt httpx==0.29.0
-      - run: python -m unittest discover -s tests -p test_release_private_*.py -v
+      - run: python -m unittest discover -s tests -p 'test_release_*.py' -v
 
       - name: Inventory tracked static assets
         run: git ls-files -- Static/ Data/Images/ Data/Blueprints/
