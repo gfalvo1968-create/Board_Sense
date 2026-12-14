@@ -65,7 +65,7 @@ def transition(request, case_id, fingerprint, state):
     if state not in ("awaiting_confirmation", "rejected"):
         raise ValueError("Invalid case transition")
     return _boolean_rpc("transition_board_sense_case", {
-        **_bound(request, case_id, fingerprint), "p_next_state": state})
+        **_bound(request, case_id, fingerprint), "p_target": state})
 
 
 def complete(request, case_id, fingerprint):
