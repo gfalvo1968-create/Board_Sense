@@ -52,7 +52,7 @@ jobs:
       - name: Verify role permissions
         run: |
           psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 <<'SQL'
-          do $
+          do $permissions$
           declare r text; f regprocedure;
           begin
             foreach r in array array['anon','authenticated'] loop
@@ -62,7 +62,7 @@ jobs:
               end loop;
               if has_table_privilege(r,'public.board_sense_case_reservations','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_public_daily_usage','SELECT,INSERT,UPDATE,DELETE') then raise exception 'Unexpected table grant: %',r; end if;
             end loop;
-          end $;
+          end $permissions$;
           SQL
       - run: python tests/case_concurrency.py
         env:
