@@ -13,7 +13,9 @@ class ReservationUnavailable(RuntimeError):
 
 def _rpc(name, payload):
     # No local fallback: reservations must share one authoritative ledger.
-    if not gate._supabase_ready() or not os.getenv("BOARD_SENSE_VISITOR_SALT", "").strip():
+    if (not gate._supabase_ready()
+            or not os.getenv("SUPABASE_URL", "").strip()
+            or not os.getenv("BOARD_SENSE_VISITOR_SALT", "").strip()):
         raise ReservationUnavailable("Reservation backend not configured")
     try:
         req = urlrequest.Request(
