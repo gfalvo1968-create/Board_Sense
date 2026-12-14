@@ -67,6 +67,13 @@ class ReservationClientTests(unittest.TestCase):
             call.assert_not_called()
 
     def test_network_failure_fails_closed(self):
-        with patch.object(client.gate, "_supabase_ready", return_value=True), patch.dict(client.os.environ, {"BOARD_SENSE_VISITOR_SALT": "test-only"}), patch.object(client.urlrequest, "urlopen", side_effect=TimeoutError):
+        with patch.object(client.gate, "_supabase_ready", return_value=True), patch.dict(client.os.environ, {"BOARD_SENSE_VISITOR_SALT": "test-only", "SUPABASE_URL": "https://example.invalid"}), patch.object(client.urlrequest, "urlopen", side_effect=TimeoutError) as call:
             with self.assertRaises(client.ReservationUnavailable):
                 client.reserve(self.request, self.fingerprint, 3)
+            call.assert_called_once()
+
+    def test_missing_explicit_url_fails_closed(self):
+        with patch.object(client.gate, "_supabase_ready", return_value=True), patch.dict(client.os.environ, {"SUPABASE_URL": "", "BOARD_SENSE_VISITOR_SALT": "test-only"}), patch.object(client.urlrequest, "urlopen") as call:
+            with self.assertRaises(client.ReservationUnavailable):
+                client.reserve(self.request, self.fingerprint, 3)
+            call.assert_not_called()
