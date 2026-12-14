@@ -1,0 +1,49 @@
+name: Case allowance concurrency
+on:
+  push:
+    branches: [release/launch-candidate-20261211]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  concurrency:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: disposable_test_only
+          POSTGRES_DB: case_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d case_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      CASE_TEST_DSN: postgresql://postgres:disposable_test_only@localhost:5432/case_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install 'psycopg[binary]==3.2.9'
+      - name: Initialize disposable schema
+        run: |
+          psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role;
+          create table public.board_sense_public_daily_usage (
+            usage_date date not null, visitor_hash text not null,
+            board_count integer not null, referral_source text,
+            country_code text, region_code text, city_name text,
+            first_seen_at timestamptz, last_seen_at timestamptz,
+            primary key (usage_date,visitor_hash)
+          );
+          SQL
+          for f in case_reservation_schema_draft case_capacity_transaction_draft case_confirmation_transaction_draft case_shared_claim_draft case_state_transition_draft case_reservation_regression; do
+            psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 -f "docs/$f.sql"
+          done
+      - run: python tests/case_concurrency.py
