@@ -241,110 +241,145 @@ async def analyze_board_case_route(
     full_costs: Optional[float] = Form(None, ge=0, allow_inf_nan=False),
     operator_same_board_confirmation: bool = Form(False),
     item_kind: str = Form("auto"),
+    case_id: Optional[str] = Form(None),
 ):
     """Analyze 2-6 photos of one physical board and consume one daily free-board allowance."""
-    blocked = _gate_or_block(request)
-    if blocked:
-        return blocked
+    import os
+    from contextlib import ExitStack
+    from routes import free_usage_gate as gate
+    from routes.case_binding import case_fingerprint
+    from routes.case_lifecycle import CaseLifecycle, CaseDenied
+    from routes.case_reservation_client import ReservationUnavailable
+    reservation_enabled = (os.getenv("BOARD_SENSE_CASE_RESERVATIONS") == "1"
+                           and item_kind == "auto" and not gate._is_authorized_tester(request))
+    if not reservation_enabled:
+        blocked = _gate_or_block(request)
+        if blocked:
+            return blocked
     if item_kind not in ("auto", "processor"):
         raise HTTPException(status_code=422, detail="Choose automatic board analysis or loose processor inspection.")
     if len(files) < 2 or len(files) > 6:
         return {"status": "error", "message": "Choose between 2 and 6 photos of the same board."}
-    results = []
-    with validated_board_images(files, IMAGE_DIR) as paths:
-        if item_kind == "auto":
-            from routes.free_usage_gate import _is_authorized_tester
-            from routes.photo_overlap_diagnostics import exact_duplicate_pairs, near_identical_jpeg_pairs
-            if _is_authorized_tester(request):
-                exact = exact_duplicate_pairs(paths)
-                visual = near_identical_jpeg_pairs(paths)
-                duplicates = sorted({tuple(pair) for pair in exact + visual})
-                if duplicates:
-                    return JSONResponse(status_code=422, content={
-                        "status": "duplicate_photos",
-                        "message": "Repeated or visually near-identical photos detected. Replace the later view with a distinct photograph.",
-                        "duplicate_photo_pairs": [list(pair) for pair in duplicates],
-                        "replace_views": sorted({pair[1] for pair in duplicates}),
-                        "allowance_consumed": False,
-                    })
-        usage, blocked = _claim_or_block(request, "multi_photo_one_board")
-        if blocked is not None:
-            return blocked
-        for i, (upload, path) in enumerate(zip(files, paths), 1):
+    try:
+        with ExitStack() as stack:
+            results = []
+            with validated_board_images(files, IMAGE_DIR) as paths:
+                if item_kind == "auto":
+                    from routes.free_usage_gate import _is_authorized_tester
+                    from routes.photo_overlap_diagnostics import exact_duplicate_pairs, near_identical_jpeg_pairs
+                    if reservation_enabled or _is_authorized_tester(request):
+                        exact = exact_duplicate_pairs(paths)
+                        visual = near_identical_jpeg_pairs(paths)
+                        duplicates = sorted({tuple(pair) for pair in exact + visual})
+                        if duplicates:
+                            return JSONResponse(status_code=422, content={
+                                "status": "duplicate_photos",
+                                "message": "Repeated or visually near-identical photos detected. Replace the later view with a distinct photograph.",
+                                "duplicate_photo_pairs": [list(pair) for pair in duplicates],
+                                "replace_views": sorted({pair[1] for pair in duplicates}),
+                                "allowance_consumed": False,
+                            })
+                lifecycle = None
+                if reservation_enabled:
+                    lifecycle = stack.enter_context(CaseLifecycle(request, case_fingerprint(paths),
+                        case_id=case_id, confirmed=operator_same_board_confirmation,
+                        attempt_limit=max(3, gate.DAILY_FREE_BOARD_LIMIT)))
+                else:
+                    usage, blocked = _claim_or_block(request, "multi_photo_one_board")
+                    if blocked is not None:
+                        return blocked
+                for i, (upload, path) in enumerate(zip(files, paths), 1):
+                    if item_kind == "processor":
+                        from routes.processor_case import inspect_processor
+                        result = inspect_processor(str(path))
+                    else:
+                        result = analyze_board(str(path))
+                    result["board"] = upload.filename
+                    result["view_number"] = i
+                    result["spike_evidence"] = ({"identity_basis": "USER_SELECTED_COMPONENT", "whole_board_valuation": False} if item_kind == "processor" else build_evidence_packet(result))
+                    results.append(result)
+                overlap = None
+                if item_kind == "auto":
+                    from routes.free_usage_gate import _is_authorized_tester
+                    if _is_authorized_tester(request):
+                        try:
+                            from routes.photo_overlap_diagnostics import examine_photo_overlap
+                            overlap = examine_photo_overlap(paths)
+                        except Exception:
+                            # Optional inspection must not alter the existing identity gate.
+                            overlap = {"status": "unavailable", "pairs": [],
+                                       "independent_physical_identity_verified": False}
             if item_kind == "processor":
-                from routes.processor_case import inspect_processor
-                result = inspect_processor(str(path))
+                from routes.processor_case import processor_case
+                return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
+            combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
+            if overlap is not None:
+                combined["photo_overlap_diagnostics"] = overlap
+            if combined.get("status") == "case_identity_failed" or (combined.get("same_board_verification") or {}).get("block_reconciliation"):
+                identity = combined.get("same_board_verification") or {}
+                multiple = str(identity.get("status", "")).startswith("MULTIPLE_BOARDS")
+                if lifecycle is not None:
+                    pending_id = None if multiple or operator_same_board_confirmation else lifecycle.pause()
+                    return {"status": "success", "mode": "multi_photo_identity_blocked",
+                            "photo_count": len(results), "views": [],
+                            "combined": {"same_board_verification": {"status": identity.get("status"), "block_reconciliation": True}},
+                            "case_id": pending_id, "allowance_consumed": False,
+                            "case_warning": "Start a new case." if pending_id is None else "Confirm the same physical board and resubmit the same photographs."}
+                return _attach_usage({
+                    "status": "success",
+                    "mode": "multi_photo_identity_blocked",
+                    "photo_count": len(results),
+                    "views": results,
+                    "combined": combined,
+                    "case_warning": ("Multiple boards detected. Start a separate case for each physical board."
+                                     if multiple else "Board identity needs clarification. Add clearer views of one board."),
+                }, usage)
+            econ = _economics_payload(
+                sell_whole_value=intact_sell_whole_value,
+                partial_recovered_value=partial_recovered_value,
+                partial_residual_value=partial_residual_value,
+                partial_minutes=partial_minutes,
+                partial_costs=partial_costs,
+                full_recovery_value=full_recovery_value,
+                full_minutes=full_minutes,
+                full_costs=full_costs,
+            )
+            condition = combined.get("condition_and_harvest") or {}
+            factor = condition.get("remaining_value_factor", 1.0)
+            if current_sell_whole_value is not None:
+                econ["sell_whole_value"] = current_sell_whole_value
+                factor = 1.0
+                sell_basis = "CURRENT CONDITION OFFER"
+            elif intact_sell_whole_value is not None:
+                sell_basis = "INTACT BOARD BASELINE"
             else:
-                result = analyze_board(str(path))
-            result["board"] = upload.filename
-            result["view_number"] = i
-            result["spike_evidence"] = ({"identity_basis": "USER_SELECTED_COMPONENT", "whole_board_valuation": False} if item_kind == "processor" else build_evidence_packet(result))
-            results.append(result)
-        overlap = None
-        if item_kind == "auto":
-            from routes.free_usage_gate import _is_authorized_tester
-            if _is_authorized_tester(request):
-                try:
-                    from routes.photo_overlap_diagnostics import examine_photo_overlap
-                    overlap = examine_photo_overlap(paths)
-                except Exception:
-                    # Optional inspection must not alter the existing identity gate.
-                    overlap = {"status": "unavailable", "pairs": [],
-                               "independent_physical_identity_verified": False}
-    if item_kind == "processor":
-        from routes.processor_case import processor_case
-        return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
-    combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
-    if overlap is not None:
-        combined["photo_overlap_diagnostics"] = overlap
-    if combined.get("status") == "case_identity_failed" or (combined.get("same_board_verification") or {}).get("block_reconciliation"):
-        identity = combined.get("same_board_verification") or {}
-        multiple = str(identity.get("status", "")).startswith("MULTIPLE_BOARDS")
-        return _attach_usage({
-            "status": "success",
-            "mode": "multi_photo_identity_blocked",
-            "photo_count": len(results),
-            "views": results,
-            "combined": combined,
-            "case_warning": ("Multiple boards detected. Start a separate case for each physical board."
-                             if multiple else "Board identity needs clarification. Add clearer views of one board."),
-        }, usage)
-    econ = _economics_payload(
-        sell_whole_value=intact_sell_whole_value,
-        partial_recovered_value=partial_recovered_value,
-        partial_residual_value=partial_residual_value,
-        partial_minutes=partial_minutes,
-        partial_costs=partial_costs,
-        full_recovery_value=full_recovery_value,
-        full_minutes=full_minutes,
-        full_costs=full_costs,
-    )
-    condition = combined.get("condition_and_harvest") or {}
-    factor = condition.get("remaining_value_factor", 1.0)
-    if current_sell_whole_value is not None:
-        econ["sell_whole_value"] = current_sell_whole_value
-        factor = 1.0
-        sell_basis = "CURRENT CONDITION OFFER"
-    elif intact_sell_whole_value is not None:
-        sell_basis = "INTACT BOARD BASELINE"
-    else:
-        sell_basis = "NOT PROVIDED"
-    combined["recovery_economics"] = compare_paths(condition_factor=factor, **econ)
-    combined["recovery_economics"]["sell_value_basis"] = sell_basis
-    combined["recovery_economics"]["condition_link"] = {
-        "condition": condition.get("condition"),
-        "remaining_value_factor": condition.get("remaining_value_factor", 1.0),
-        "rule": "Current-condition offers are never discounted twice. Intact-board baselines may be reduced only by confirmed harvesting. Uncertain absence creates no deduction.",
-    }
-    combined["spike_evidence"] = build_evidence_packet(combined, condition_observations=condition.get("observations"))
-    payload = {
-        "status": "success",
-        "mode": "same_board_multi_photo",
-        "photo_count": len(results),
-        "views": results,
-        "combined": combined,
-    }
-    return _attach_usage(payload, usage)
+                sell_basis = "NOT PROVIDED"
+            combined["recovery_economics"] = compare_paths(condition_factor=factor, **econ)
+            combined["recovery_economics"]["sell_value_basis"] = sell_basis
+            combined["recovery_economics"]["condition_link"] = {
+                "condition": condition.get("condition"),
+                "remaining_value_factor": condition.get("remaining_value_factor", 1.0),
+                "rule": "Current-condition offers are never discounted twice. Intact-board baselines may be reduced only by confirmed harvesting. Uncertain absence creates no deduction.",
+            }
+            combined["spike_evidence"] = build_evidence_packet(combined, condition_observations=condition.get("observations"))
+            payload = {
+                "status": "success",
+                "mode": "same_board_multi_photo",
+                "photo_count": len(results),
+                "views": results,
+                "combined": combined,
+            }
+            if lifecycle is not None:
+                lifecycle.complete()
+                payload["allowance_consumed"] = True
+                return payload
+            return _attach_usage(payload, usage)
+    except ReservationUnavailable:
+        return JSONResponse(status_code=503, content={"status": "temporarily_unavailable", "message": "Case service temporarily unavailable."})
+    except (CaseDenied, ValueError) as exc:
+        if not reservation_enabled:
+            raise
+        return JSONResponse(status_code=409, content={"status": "case_unavailable", "message": "Case could not continue. Start a new case or try again later."})
 
 
 if __name__ == "__main__":
