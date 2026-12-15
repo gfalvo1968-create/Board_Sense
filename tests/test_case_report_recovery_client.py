@@ -93,11 +93,11 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn("data:image", str(params))
         self.assertEqual(len(report["views"]), 6)
         with patch.object(db, "_rpc", return_value=[{
-            "case_id": self.case, "sealed_report": params["p_sealed_report"],
+            "admitted": True, "case_id": self.case, "sealed_report": params["p_sealed_report"],
         }]) as read:
             recovered = self.session().read_internal()
         self.assertEqual(recovered, report)
-        self.assertEqual(read.call_args.args[0], "read_board_sense_recovery_report")
+        self.assertEqual(read.call_args.args[0], "read_board_sense_recovery_report_limited")
         self.assertEqual(read.call_args.kwargs["max_response_bytes"], bridge.MAX_RPC_RESPONSE_BYTES)
         self.assertNotIn("p_limit", read.call_args.args[1])
 
@@ -146,14 +146,14 @@ class BridgeTests(unittest.TestCase):
             bridge.prepare_customer_report(self.payload)
 
     def test_no_recovery_row(self):
-        with patch.object(db, "_rpc", return_value=[]) as rpc:
+        with patch.object(db, "_rpc", return_value=[{"admitted": True, "case_id": None, "sealed_report": None}]) as rpc:
             self.assertIsNone(self.session().read_internal())
             self.assertEqual(rpc.call_count, 1)
 
     def test_bad_read_response(self):
-        for row in (None, {}, [{"case_id": self.case, "sealed_report": "\\x00"}],
-                    [{"case_id": self.case, "sealed_report": "\\xABC"}],
-                    [{"case_id": "invalid", "sealed_report": "\\x00"}]):
+        for row in (None, [], {}, [{"admitted": True,"case_id": self.case, "sealed_report": "\\x00"}],
+                    [{"admitted": True,"case_id": self.case, "sealed_report": "\\xABC"}],
+                    [{"admitted": True,"case_id": "invalid", "sealed_report": "\\x00"}]):
             with self.subTest(row=row), patch.object(db, "_rpc", return_value=row):
                 with self.assertRaises(db.ReservationUnavailable):
                     self.session().read_internal()
@@ -162,7 +162,7 @@ class BridgeTests(unittest.TestCase):
         report = bridge.prepare_customer_report(self.payload)
         ciphertext = codec.seal_report(report, key=codec.parse_recovery_key("ab" * 32),
             visitor_hash=self.visitor, case_id=self.case, digest=codec.receipt_hash("02" * 32))
-        with patch.object(db, "_rpc", return_value=[{"case_id": self.case, "sealed_report": "\\x" + ciphertext.hex()}]):
+        with patch.object(db, "_rpc", return_value=[{"admitted": True,"case_id": self.case, "sealed_report": "\\x" + ciphertext.hex()}]):
             with self.assertRaises(db.ReservationUnavailable):
                 self.session().read_internal()
 
@@ -170,9 +170,24 @@ class BridgeTests(unittest.TestCase):
         report = bridge.prepare_customer_report(self.payload)
         ciphertext = codec.seal_report(report, key=codec.parse_recovery_key("ab" * 32),
             visitor_hash="b" * 32, case_id=self.case, digest=codec.receipt_hash(self.receipt))
-        with patch.object(db, "_rpc", return_value=[{"case_id": self.case, "sealed_report": "\\x" + ciphertext.hex()}]):
+        with patch.object(db, "_rpc", return_value=[{"admitted": True,"case_id": self.case, "sealed_report": "\\x" + ciphertext.hex()}]):
             with self.assertRaises(db.ReservationUnavailable):
                 self.session().read_internal()
+
+    def test_rate_limit_never_falls_back(self):
+        with patch.object(db, "_rpc", return_value=[{"admitted": False, "case_id": None, "sealed_report": None}]) as rpc:
+            with self.assertRaises(bridge.RecoveryRateLimited):
+                self.session().read_internal()
+            self.assertEqual(rpc.call_count, 1)
+            self.assertEqual(rpc.call_args.args[0], "read_board_sense_recovery_report_limited")
+
+    def test_malformed_denied_row_cannot_reveal_report(self):
+        for row in ({"admitted": False,"case_id": self.case,"sealed_report": "secret"},
+                    {"admitted": "true","case_id": None,"sealed_report": None}):
+            with patch.object(db, "_rpc", return_value=[row]) as rpc:
+                with self.assertRaises(db.ReservationUnavailable):
+                    self.session().read_internal()
+                self.assertEqual(rpc.call_count, 1)
 
     def test_rpc_response_cap(self):
         # No actual network request; verify bounded read is enforced.

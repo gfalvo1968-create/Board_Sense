@@ -21,6 +21,7 @@ UPLOAD_BODY_LIMITS = {
     "/analyze-pair": 24 * 1024 * 1024,
     "/analyze-spike-pair": 24 * 1024 * 1024,
     "/analyze-case": 64 * 1024 * 1024,
+    "/recover-case": 256,
 }
 
 
@@ -28,7 +29,7 @@ UPLOAD_BODY_LIMITS = {
 # any image-analysis API response, including validation and quota errors.
 PRIVATE_RESPONSE_PATHS = frozenset({
     "/upload", "/analyze", "/analyze-pair", "/analyze-spike-pair",
-    "/analyze-case", "/analyze-multi", "/free-usage",
+    "/analyze-case", "/analyze-multi", "/free-usage", "/recover-case",
 })
 
 
@@ -163,3 +164,4 @@ def validated_board_images(uploads, directory: Path):
     finally:
         for path in paths:
             path.unlink(missing_ok=True)
+

@@ -28,11 +28,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install 'psycopg[binary]==3.2.9' 'cryptography==50.0.0' 'fastapi==0.142.2' 'Pillow==12.3.0'
+      - run: pip install 'psycopg[binary]==3.2.9' 'cryptography==50.0.0' 'fastapi==0.142.2' 'Pillow==12.3.0' 'httpx==0.29.0'
       - name: Verify inactive report recovery codec and RPC bridge
         run: python -m unittest discover -s tests -p 'test_case_report_recovery*.py' -v
       - name: Verify recovery lifecycle bridge
         run: python -m unittest discover -s tests -p test_case_recovery_lifecycle_bridge.py -v
+      - name: Verify protected recovery POST route
+        run: python -m unittest discover -s tests -p test_case_recovery_request_route.py -v
       - name: Initialize disposable schema
         run: |
           psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 <<'SQL'
@@ -50,7 +52,7 @@ jobs:
           alter role service_role bypassrls;
           grant select, insert, update on public.board_sense_public_daily_usage to service_role;
           SQL
-          for f in case_reservation_schema_draft case_capacity_transaction_draft case_confirmation_transaction_draft case_shared_claim_draft case_state_transition_draft case_reservation_regression case_report_recovery_transaction_draft case_report_recovery_regression case_report_recovery_health_draft case_report_recovery_health_regression; do
+          for f in case_reservation_schema_draft case_capacity_transaction_draft case_confirmation_transaction_draft case_shared_claim_draft case_state_transition_draft case_reservation_regression case_report_recovery_transaction_draft case_report_recovery_regression case_report_recovery_health_draft case_report_recovery_health_regression case_report_recovery_rate_limit_draft case_report_recovery_rate_limit_regression; do
             psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 -f "docs/$f.sql"
           done
       - name: Verify role permissions
@@ -60,12 +62,15 @@ jobs:
           declare r text; f regprocedure;
           begin
             foreach r in array array['anon','authenticated'] loop
-              for f in select oid::regprocedure from pg_proc where pronamespace='public'::regnamespace and proname in ('reserve_board_sense_case','begin_board_sense_case_confirmation','complete_board_sense_case','transition_board_sense_case','claim_board_sense_free_use','lock_board_sense_capacity','complete_board_sense_case_with_report','read_board_sense_recovery_report','purge_board_sense_recovery_reports','run_board_sense_recovery_cleanup','board_sense_recovery_ready') loop
+              for f in select oid::regprocedure from pg_proc where pronamespace='public'::regnamespace and proname in ('reserve_board_sense_case','begin_board_sense_case_confirmation','complete_board_sense_case','transition_board_sense_case','claim_board_sense_free_use','lock_board_sense_capacity','complete_board_sense_case_with_report','read_board_sense_recovery_report','purge_board_sense_recovery_reports','run_board_sense_recovery_cleanup','board_sense_recovery_ready','purge_board_sense_recovery_request_windows','claim_board_sense_recovery_request','read_board_sense_recovery_report_limited') loop
                 if has_function_privilege(r,f,'EXECUTE') then raise exception 'Unexpected RPC grant: % %',r,f; end if;
                 if not has_function_privilege('service_role',f,'EXECUTE') then raise exception 'Missing service grant: %',f; end if;
               end loop;
-              if has_table_privilege(r,'public.board_sense_case_reservations','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_public_daily_usage','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_recovery_reports','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or has_table_privilege(r,'public.board_sense_recovery_cleanup_health','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'Unexpected table grant: %',r; end if;
+              if has_table_privilege(r,'public.board_sense_case_reservations','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_public_daily_usage','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_recovery_reports','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or has_table_privilege(r,'public.board_sense_recovery_cleanup_health','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or has_table_privilege(r,'public.board_sense_recovery_request_windows','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'Unexpected table grant: %',r; end if;
             end loop;
+            if not (select relrowsecurity from pg_class where oid='public.board_sense_recovery_request_windows'::regclass) then
+              raise exception 'Recovery request counter RLS disabled';
+            end if;
             if not (select relrowsecurity from pg_class where oid='public.board_sense_recovery_cleanup_health'::regclass) then
               raise exception 'Recovery heartbeat RLS disabled';
             end if;
@@ -92,3 +97,7 @@ jobs:
         env:
           PGOPTIONS: "-c role=service_role"
           PYTHONPATH: "."
+      - name: Verify shared recovery request rate limits under concurrency
+        run: python tests/case_recovery_rate_concurrency.py
+        env:
+          PGOPTIONS: "-c role=service_role"

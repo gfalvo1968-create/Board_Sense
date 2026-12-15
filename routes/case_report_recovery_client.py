@@ -1,6 +1,6 @@
 """Inactive server-side bridge for the tested recovery RPCs.
 
-No HTTP route imports this module yet. Public read throttling, browser receipt
+No HTTP route imports this module yet. Public route protection, browser receipt
 handling, and live six-view payload verification are prerequisites to activation.
 """
 import base64
@@ -26,6 +26,10 @@ _FORBIDDEN_KEYS = {
     "recoveryreceipt", "recoverytoken", "receipthash", "encryptionkey",
 }
 _PREFIX = "data:image/jpeg;base64,"
+
+
+class RecoveryRateLimited(RuntimeError):
+    """The shared recovery request budget did not admit this lookup."""
 
 
 def enabled():
@@ -152,15 +156,21 @@ class RecoverySession:
         return report
 
     def read_internal(self):
-        """Read only. Not a public endpoint; requires throttling before exposure."""
-        rows = db._rpc("read_board_sense_recovery_report", {
+        """Rate-limited read only; no analysis allowance or cleanup-health check."""
+        rows = db._rpc("read_board_sense_recovery_report_limited", {
             "p_visitor_hash": self._visitor, "p_receipt_hash": self._digest,
         }, max_response_bytes=MAX_RPC_RESPONSE_BYTES)
-        if rows == []:
-            return None
         if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
             raise db.ReservationUnavailable("Recovery report unavailable")
         row = rows[0]
+        if set(row) != {"admitted", "case_id", "sealed_report"} or type(row.get("admitted")) is not bool:
+            raise db.ReservationUnavailable("Recovery report unavailable")
+        if row["admitted"] is False:
+            if row["case_id"] is not None or row["sealed_report"] is not None:
+                raise db.ReservationUnavailable("Recovery report unavailable")
+            raise RecoveryRateLimited("Recovery request limit reached")
+        if row["case_id"] is None and row["sealed_report"] is None:
+            return None
         raw = row.get("sealed_report")
         if (not isinstance(raw, str) or not raw.startswith("\\x")
                 or len(raw) > 2 + MAX_SEALED_BYTES * 2

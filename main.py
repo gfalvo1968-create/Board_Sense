@@ -21,6 +21,7 @@ from routes.market_bridge import router as market_router
 from routes.reference_loader import load_reference_data
 from routes.upload_security import UploadBodyLimitMiddleware, PrivateResponseNoStoreMiddleware, validated_board_images
 from routes.origin_security import OriginProtectionMiddleware
+from routes.case_recovery_route import router as recovery_router
 
 app = FastAPI(title="Board Sense")
 app.add_middleware(UploadBodyLimitMiddleware)
@@ -56,6 +57,7 @@ app.mount("/Static", StaticFiles(directory=STATIC_DIR), name="Static")
 app.include_router(grade_router)
 app.include_router(irm_router)
 app.include_router(market_router)
+app.include_router(recovery_router)
 
 
 @app.get("/")
@@ -384,5 +386,6 @@ async def analyze_board_case_route(
 
 if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8080)
+
 
 

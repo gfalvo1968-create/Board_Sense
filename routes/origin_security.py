@@ -5,7 +5,7 @@ import os
 from fastapi.responses import JSONResponse
 
 HEADER = "x-scrap-radar-origin-key"
-PROTECTED_PATHS = {"/upload", "/analyze", "/analyze-pair", "/analyze-spike-pair", "/analyze-case", "/free-usage"}
+PROTECTED_PATHS = {"/upload", "/analyze", "/analyze-pair", "/analyze-spike-pair", "/analyze-case", "/recover-case", "/free-usage"}
 
 
 def trusted_cloudflare_proxy(request):
@@ -29,3 +29,4 @@ class OriginProtectionMiddleware:
                     status = 503 if len(expected) < 32 else 403
                     return await JSONResponse(status_code=status, content={"detail": "Use the public Board Sense address"})(scope, receive, send)
         await self.app(scope, receive, send)
+
