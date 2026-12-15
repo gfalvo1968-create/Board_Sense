@@ -14,14 +14,15 @@ Staging job name: `board-sense-recovery-cleanup-staging`. Runs once per minute,
 processes at most 100 expired rows per run, and executes the purge RPC under
 the service role. The command contains no receipt, key, report or personal data.
 
-Reviewed installation SQL (only after the staging recovery table exists):
+Reviewed current staging installation SQL (only after the recovery table and
+health-gate draft have been applied):
 
 ```sql
 create extension if not exists pg_cron;
 select cron.schedule('board-sense-recovery-cleanup-staging','* * * * *',$job$
 set local role service_role;
 set local statement_timeout = '10s';
-select public.purge_board_sense_recovery_reports(100);
+select public.run_board_sense_recovery_cleanup();
 $job$);
 ```
 
@@ -51,10 +52,10 @@ handled by an authorized cleanup operator.
 
 - Inspect latest successful execution, current backlog, and oldest expired
   row with aggregate-only checks. No customer payload or receipt in monitoring.
-  Proposed operational thresholds: stop new recovery-enabled completions if
-  no successful run in the last two minutes, or expired backlog older than
-  two minutes; preserve read cutoff for existing reports. These are proposed
-  thresholds, NOT yet automated health gates.
+  The database now rejects new recovery-enabled completions if no successful
+  cleanup heartbeat in the last two minutes, or expired backlog older than
+  two minutes. Existing report reads are independent of health. API preflight
+  integration and public error handling remain pending.
 - Review database storage limits, actual six-photo report sizes, and purge
   throughput. One-minute polling and a 100-row batch are provisional.
 - Verify scheduled run retention/monitoring and backups separately. The
@@ -78,3 +79,19 @@ select count(*) filter(where expires_at<=clock_timestamp()) as expired_count,
        min(expires_at) filter(where expires_at<=clock_timestamp()) as oldest_expired_at
 from public.board_sense_recovery_reports;
 ```
+
+## Health gate staging update
+
+Backend commit `f44162759b3f05e7f36a1dcfb27b74fd037d4ad2`: both GitHub
+workflows passed with missing/stale/future heartbeat, backlog, failed purge,
+and post-accounting rollback assertions. Existing 20 recovery races and
+earlier allowance concurrency tests continued to pass.
+
+Applied `case_report_recovery_health_draft.sql` only to staging. Confirmed
+empty heartbeat means readiness false; RLS enabled and anonymous/authenticated
+health grants denied. A rollback-only staged synthetic reservation while
+unhealthy could not complete, create a report or deduct an allowance.
+Updated the original named one-minute job (same job ID), not a duplicate.
+The first heartbeat-enabled scheduled run succeeded at 21:18:00 UTC on
+December 15, 2026; readiness became true, purge count zero, recovery table
+empty. No API flag enabled and no production deployment.
