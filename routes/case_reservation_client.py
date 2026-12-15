@@ -11,7 +11,7 @@ class ReservationUnavailable(RuntimeError):
     """No safe reservation decision could be obtained."""
 
 
-def _rpc(name, payload):
+def _rpc(name, payload, *, max_response_bytes=None):
     # No local fallback: reservations must share one authoritative ledger.
     if (not gate._supabase_ready()
             or not os.getenv("SUPABASE_URL", "").strip()
@@ -25,7 +25,13 @@ def _rpc(name, payload):
             method="POST",
         )
         with urlrequest.urlopen(req, timeout=5) as response:
-            return json.loads(response.read().decode("utf-8"))
+            if max_response_bytes is None:
+                raw = response.read()
+            else:
+                raw = response.read(max_response_bytes + 1)
+                if len(raw) > max_response_bytes:
+                    raise ReservationUnavailable("Reservation response exceeds limit")
+            return json.loads(raw.decode("utf-8"))
     except Exception as exc:
         raise ReservationUnavailable("Reservation backend unavailable") from exc
 
@@ -74,3 +80,4 @@ def complete(request, case_id, fingerprint):
     return _boolean_rpc("complete_board_sense_case", {
         **_bound(request, case_id, fingerprint),
         "p_limit": gate.DAILY_FREE_BOARD_LIMIT})
+

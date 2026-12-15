@@ -48,6 +48,14 @@ class CaseLifecycle:
             raise CaseDenied("Case completion failed")
         self.active = False
 
+    def complete_with_recovery(self, recovery_session, payload):
+        """Complete through the verified atomic recovery path or remain active."""
+        if not self.active:
+            raise CaseDenied("No active reservation")
+        report = recovery_session.complete(self.case_id, self.fingerprint, payload)
+        self.active = False
+        return report
+
     def __exit__(self, exc_type, exc, traceback):
         if self.active:
             try:
@@ -59,3 +67,4 @@ class CaseLifecycle:
             finally:
                 self.active = False
         return False
+
