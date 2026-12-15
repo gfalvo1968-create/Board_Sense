@@ -60,3 +60,20 @@ gates are green. Production and public sampling behavior remain unchanged.
 The credential/receipt format is deliberately strict; client entropy generation
 still needs its own test. The codec does not perform authorization, time
 validation, payload redaction, database storage or cleanup by itself.
+
+## Stage 2 draft (isolated verification only)
+
+The draft SQL file `case_report_recovery_transaction_draft.sql` adds the
+transaction, receipt digest binding, read cutoff, and an explicit bounded
+purge RPC. It uses the existing allowance ledger and an immutable recovery
+table (no application UPDATE grant). Reservations with an unpurged report
+cannot be deleted; preserve that parent across UTC midnight until the report
+expires and is purged. The receipt digest remains on its reservation until
+the ordinary reservation retention period ends; it is not a permanent
+receipt blacklist. A fresh receipt is required for each new client case.
+
+This file is tested using disposable PostgreSQL and synthetic data; it must not
+be applied to a running database or called by the API before the staging
+migration is reviewed. The purge RPC is not a scheduled task. Actual database
+retention, scheduling, capacity, browser integration, rate limits and
+end-to-end recovery remain separate gates.
