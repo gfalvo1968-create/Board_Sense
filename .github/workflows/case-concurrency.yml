@@ -28,7 +28,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install 'psycopg[binary]==3.2.9'
+      - run: pip install 'psycopg[binary]==3.2.9' 'cryptography==50.0.0'
+      - name: Verify inactive report recovery codec
+        run: python -m unittest discover -s tests -p test_case_report_recovery.py -v
       - name: Initialize disposable schema
         run: |
           psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 <<'SQL'
