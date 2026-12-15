@@ -48,7 +48,7 @@ jobs:
           alter role service_role bypassrls;
           grant select, insert, update on public.board_sense_public_daily_usage to service_role;
           SQL
-          for f in case_reservation_schema_draft case_capacity_transaction_draft case_confirmation_transaction_draft case_shared_claim_draft case_state_transition_draft case_reservation_regression case_report_recovery_transaction_draft case_report_recovery_regression; do
+          for f in case_reservation_schema_draft case_capacity_transaction_draft case_confirmation_transaction_draft case_shared_claim_draft case_state_transition_draft case_reservation_regression case_report_recovery_transaction_draft case_report_recovery_regression case_report_recovery_health_draft case_report_recovery_health_regression; do
             psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 -f "docs/$f.sql"
           done
       - name: Verify role permissions
@@ -58,12 +58,15 @@ jobs:
           declare r text; f regprocedure;
           begin
             foreach r in array array['anon','authenticated'] loop
-              for f in select oid::regprocedure from pg_proc where pronamespace='public'::regnamespace and proname in ('reserve_board_sense_case','begin_board_sense_case_confirmation','complete_board_sense_case','transition_board_sense_case','claim_board_sense_free_use','lock_board_sense_capacity','complete_board_sense_case_with_report','read_board_sense_recovery_report','purge_board_sense_recovery_reports') loop
+              for f in select oid::regprocedure from pg_proc where pronamespace='public'::regnamespace and proname in ('reserve_board_sense_case','begin_board_sense_case_confirmation','complete_board_sense_case','transition_board_sense_case','claim_board_sense_free_use','lock_board_sense_capacity','complete_board_sense_case_with_report','read_board_sense_recovery_report','purge_board_sense_recovery_reports','run_board_sense_recovery_cleanup','board_sense_recovery_ready') loop
                 if has_function_privilege(r,f,'EXECUTE') then raise exception 'Unexpected RPC grant: % %',r,f; end if;
                 if not has_function_privilege('service_role',f,'EXECUTE') then raise exception 'Missing service grant: %',f; end if;
               end loop;
-              if has_table_privilege(r,'public.board_sense_case_reservations','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_public_daily_usage','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_recovery_reports','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'Unexpected table grant: %',r; end if;
+              if has_table_privilege(r,'public.board_sense_case_reservations','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_public_daily_usage','SELECT,INSERT,UPDATE,DELETE') or has_table_privilege(r,'public.board_sense_recovery_reports','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') or has_table_privilege(r,'public.board_sense_recovery_cleanup_health','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') then raise exception 'Unexpected table grant: %',r; end if;
             end loop;
+            if not (select relrowsecurity from pg_class where oid='public.board_sense_recovery_cleanup_health'::regclass) then
+              raise exception 'Recovery heartbeat RLS disabled';
+            end if;
             if not (select relrowsecurity from pg_class where oid='public.board_sense_recovery_reports'::regclass) then
               raise exception 'Recovery table RLS disabled';
             end if;
@@ -76,6 +79,10 @@ jobs:
           end $permissions$;
           SQL
       - run: python tests/case_concurrency.py
+        env:
+          PGOPTIONS: "-c role=service_role"
+      - name: Refresh isolated cleanup heartbeat
+        run: psql "$CASE_TEST_DSN" -v ON_ERROR_STOP=1 -c 'select public.run_board_sense_recovery_cleanup();'
         env:
           PGOPTIONS: "-c role=service_role"
       - name: Verify report recovery concurrency and exact round trip
