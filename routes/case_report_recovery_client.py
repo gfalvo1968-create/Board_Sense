@@ -1,7 +1,6 @@
-"""Inactive server-side bridge for the tested recovery RPCs.
+"""Server-side bridge for protected temporary report recovery.
 
-No HTTP route imports this module yet. Public route protection, browser receipt
-handling, and live six-view payload verification are prerequisites to activation.
+Opt-in via the separate recovery feature flag; never store raw uploads.
 """
 import base64
 import binascii

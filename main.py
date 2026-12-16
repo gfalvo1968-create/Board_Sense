@@ -252,6 +252,8 @@ async def analyze_board_case_route(
     from routes.case_binding import case_fingerprint
     from routes.case_lifecycle import CaseLifecycle, CaseDenied
     from routes.case_reservation_client import ReservationUnavailable
+    from routes import case_report_recovery_client as recovery
+    from routes.case_report_recovery import RecoveryCodecError, receipt_hash
     reservation_enabled = (os.getenv("BOARD_SENSE_CASE_RESERVATIONS") == "1"
                            and item_kind == "auto" and not gate._is_authorized_tester(request))
     if not reservation_enabled:
@@ -262,6 +264,20 @@ async def analyze_board_case_route(
         raise HTTPException(status_code=422, detail="Choose automatic board analysis or loose processor inspection.")
     if len(files) < 2 or len(files) > 6:
         return {"status": "error", "message": "Choose between 2 and 6 photos of the same board."}
+    recovery_session = None
+    recovery_required = reservation_enabled and recovery.enabled()
+    if recovery_required:
+        receipts = request.headers.getlist("x-board-sense-recovery-receipt")
+        try:
+            if len(receipts) != 1:
+                raise RecoveryCodecError("Invalid receipt")
+            receipt_hash(receipts[0])
+        except RecoveryCodecError:
+            return JSONResponse(status_code=400, content={
+                "status": "invalid_recovery_receipt",
+                "message": "A valid recovery receipt is required for this case.",
+                "allowance_consumed": False,
+            })
     try:
         with ExitStack() as stack:
             results = []
@@ -283,6 +299,9 @@ async def analyze_board_case_route(
                             })
                 lifecycle = None
                 if reservation_enabled:
+                    if recovery_required:
+                        recovery_session = recovery.RecoverySession(request, receipts[0])
+                        recovery_session.require_ready()
                     lifecycle = stack.enter_context(CaseLifecycle(request, case_fingerprint(paths),
                         case_id=case_id, confirmed=operator_same_board_confirmation,
                         attempt_limit=max(3, gate.DAILY_FREE_BOARD_LIMIT)))
@@ -372,11 +391,13 @@ async def analyze_board_case_route(
                 "combined": combined,
             }
             if lifecycle is not None:
+                if recovery_session is not None:
+                    return lifecycle.complete_with_recovery(recovery_session, payload)
                 lifecycle.complete()
                 payload["allowance_consumed"] = True
                 return payload
             return _attach_usage(payload, usage)
-    except ReservationUnavailable:
+    except (ReservationUnavailable, RecoveryCodecError):
         return JSONResponse(status_code=503, content={"status": "temporarily_unavailable", "message": "Case service temporarily unavailable."})
     except (CaseDenied, ValueError) as exc:
         if not reservation_enabled:
