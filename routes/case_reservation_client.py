@@ -7,6 +7,13 @@ from urllib import request as urlrequest
 from routes import free_usage_gate as gate
 
 
+# Only protected report transfer carries megabytes of encrypted JPEG previews.
+# Keep all ordinary reservation/allowance calls at five seconds; a report
+# transfer gets a bounded longer response window, without retrying its write.
+_REPORT_TRANSFER_RPC = {"complete_board_sense_case_with_report", "read_board_sense_recovery_report_limited"}
+REPORT_TRANSFER_TIMEOUT_SECONDS = 25
+
+
 class ReservationUnavailable(RuntimeError):
     """No safe reservation decision could be obtained."""
 
@@ -24,7 +31,8 @@ def _rpc(name, payload, *, max_response_bytes=None):
             headers=gate._supabase_headers(),
             method="POST",
         )
-        with urlrequest.urlopen(req, timeout=5) as response:
+        timeout = REPORT_TRANSFER_TIMEOUT_SECONDS if name in _REPORT_TRANSFER_RPC else 5
+        with urlrequest.urlopen(req, timeout=timeout) as response:
             if max_response_bytes is None:
                 raw = response.read()
             else:

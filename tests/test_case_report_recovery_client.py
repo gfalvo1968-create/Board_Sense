@@ -222,6 +222,18 @@ class BridgeTests(unittest.TestCase):
                     self.session().read_internal()
                 self.assertEqual(rpc.call_count, 1)
 
+    def test_report_transfer_timeout_is_bounded_and_only_for_protected_rpcs(self):
+        mock = MagicMock()
+        mock.__enter__.return_value.read.return_value = b"true"
+        with patch.object(db.gate, "_supabase_ready", return_value=True), patch.dict(os.environ, {"SUPABASE_URL": "https://test.invalid"}), patch.object(db.urlrequest, "urlopen", return_value=mock) as open_url:
+            for name, expected in (("complete_board_sense_case_with_report", 25),
+                                   ("read_board_sense_recovery_report_limited", 25),
+                                   ("reserve_board_sense_case", 5),
+                                   ("board_sense_recovery_ready", 5)):
+                with self.subTest(name=name):
+                    self.assertIs(db._rpc(name, {}), True)
+                    self.assertEqual(open_url.call_args.kwargs["timeout"], expected)
+
     def test_rpc_response_cap(self):
         # No actual network request; verify bounded read is enforced.
         mock = MagicMock()
