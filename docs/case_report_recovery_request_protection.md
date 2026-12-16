@@ -28,3 +28,15 @@ off, and the public analysis route still does not store reports.
   cleanup. Actual staging HTTP gateway and browser receipt flow still need
   verification. Keep the feature flag off until the analysis write path
   and actual six-photo report checks are green.
+
+## Verified staging update — Dec 15, 2026 (Eastern)
+
+Both CI workflows passed, including 43 local recovery tests and 45 concurrent
+rate-limit requests in disposable PostgreSQL. Installed the verified rate-limit
+SQL draft only on SPIKE Correction Staging. Confirmed RLS on, no anonymous or
+authenticated table/RPC access, and service-role-only lookup. A rollback-only
+staging test admitted five per visitor and thirty globally, then denied extra
+requests without creating a daily allowance row. The existing one-minute
+scheduler removed a synthetic expired counter at 01:48 UTC Dec 16; readiness
+remained true, zero counters and zero recovery reports remained. The actual
+HTTP route is not yet deployed; customer storage and production unchanged.
