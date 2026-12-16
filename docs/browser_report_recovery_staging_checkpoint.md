@@ -13,7 +13,7 @@ Verified Dec 15, 2026 Eastern (Dec 16 UTC).
 
 ## Feature and safeguards
 
-Browser generates a 256-bit cryptographic receipt before analysis, keeps it in memory only, reuses it for the same-photo confirmation, and retains it after an ambiguous response. Recover completed report POSTs only the receipt to the exact isolated staging endpoint. Receipt never appears in URLs, browser storage, logs or report. Protected mode blocks a second analysis while receipt is pending; explicit new case/reset clears it. Recovered report is validated and routed through the ordinary six-view renderer. Missing, malformed and throttled recovery responses cannot display a report; stale responses after reset are ignored. Production wrapper has no staging feature flag, and client hard-checks staging API origin.
+Browser generates a 256-bit cryptographic receipt before analysis, keeps it in memory only, reuses it for the same-photo confirmation, and retains it after an ambiguous response. Recover completed report POSTs only the receipt to the exact isolated staging endpoint. Client does not place the receipt in URLs, browser storage, console logs or report; end-to-end infrastructure logging configuration is a separate verification gate. Protected mode blocks a second analysis while receipt is pending; explicit new case/reset clears it. Recovered report is validated and routed through the ordinary six-view renderer. Missing, malformed and throttled recovery responses cannot display a report; stale responses after reset are ignored. Production wrapper has no staging feature flag, and client hard-checks staging API origin.
 
 ## Test evidence
 
