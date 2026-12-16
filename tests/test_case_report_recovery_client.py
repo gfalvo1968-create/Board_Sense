@@ -136,6 +136,39 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaises(codec.RecoveryCodecError):
             bridge.prepare_customer_report(self.payload)
 
+    def test_unmarked_reference_round_trip(self):
+        bp = self.payload["views"][2]["board_blueprint"]
+        bp.update(available=False, delivery_mode="inline_reference_no_store",
+                  marker_count=0, board_region_guard={"active": True},
+                  coordinate_space={"kind": "source_image_pixels", "width": 12, "height": 8,
+                                    "preview_width": 12, "preview_height": 8})
+        with patch.object(db, "_rpc", return_value=True) as rpc:
+            report = self.session().complete(self.case, self.fp, self.payload)
+            sealed = rpc.call_args.args[1]["p_sealed_report"]
+        with patch.object(db, "_rpc", return_value=[{"admitted": True, "case_id": self.case,
+                                                    "sealed_report": sealed}]):
+            self.assertEqual(self.session().read_internal(), report)
+        self.assertFalse(report["views"][2]["board_blueprint"]["available"])
+        self.assertEqual(report["views"][2]["board_blueprint"]["component_index"], [])
+
+    def test_reference_rejects_markers_wrong_dimensions_and_unapproved_mode(self):
+        bp = self.payload["views"][2]["board_blueprint"]
+        bp.update(available=False, delivery_mode="inline_reference_no_store",
+                  marker_count=0, board_region_guard={"active": True},
+                  coordinate_space={"kind": "source_image_pixels", "width": 12, "height": 8,
+                                    "preview_width": 12, "preview_height": 8})
+        for key, bad in (("component_index", [{"number": 1}]), ("marker_count", 1),
+                         ("available", True), ("delivery_mode", "inline_no_store"),
+                         ("board_region_guard", {"active": False}),
+                         ("coordinate_space", {"kind": "source_image_pixels", "width": 8, "height": 12,
+                                               "preview_width": 12, "preview_height": 8})):
+            with self.subTest(key=key):
+                original = bp[key]
+                bp[key] = bad
+                with self.assertRaises(codec.RecoveryCodecError):
+                    bridge.prepare_customer_report(self.payload)
+                bp[key] = original
+
     def test_identity_blocked_and_view_count(self):
         self.payload["combined"]["same_board_verification"]["block_reconciliation"] = True
         with self.assertRaises(codec.RecoveryCodecError):

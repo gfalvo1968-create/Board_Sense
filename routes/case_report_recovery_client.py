@@ -45,7 +45,15 @@ def _key():
 
 
 def _validate_blueprint(blueprint):
-    if blueprint.get("available") is not True or blueprint.get("delivery_mode") != "inline_no_store":
+    reference = (blueprint.get("available") is False
+                 and blueprint.get("delivery_mode") == "inline_reference_no_store")
+    if reference:
+        if (blueprint.get("component_index") != []
+                or type(blueprint.get("marker_count")) is not int
+                or blueprint["marker_count"] != 0
+                or blueprint.get("board_region_guard") != {"active": True}):
+            raise codec.RecoveryCodecError("Unmarked reference preview required")
+    elif blueprint.get("available") is not True or blueprint.get("delivery_mode") != "inline_no_store":
         raise codec.RecoveryCodecError("Unapproved blueprint preview")
     value = blueprint.get("image_url")
     if not isinstance(value, str) or not value.startswith(_PREFIX):
@@ -64,6 +72,14 @@ def _validate_blueprint(blueprint):
             if (not isinstance(coordinates, dict)
                     or (coordinates.get("preview_width"), coordinates.get("preview_height")) != image.size):
                 raise ValueError
+            if reference:
+                w, h = coordinates.get("width"), coordinates.get("height")
+                if (coordinates.get("kind") != "source_image_pixels"
+                        or any(type(n) is not int or not 0 < n <= 1600 for n in (w, h))
+                        or image.size != (max(1, round(w * min(1., 1200. / max(w, h)))),
+                                          max(1, round(h * min(1., 1200. / max(w, h)))))
+                        or image.getexif()):
+                    raise ValueError
             image.verify()
     except (ValueError, OSError, binascii.Error, Image.DecompressionBombError):
         raise codec.RecoveryCodecError("Invalid blueprint preview") from None
