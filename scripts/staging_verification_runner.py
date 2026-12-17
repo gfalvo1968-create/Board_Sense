@@ -203,15 +203,25 @@ class ExactReads:
 
     def recover(self, receipt):
         # Count attempts BEFORE network IO, including an ambiguous timeout.
+        before = self.http.allowance()
         self.state["recovery_attempts"] += 1
+        audit = {"read": self.state["recovery_attempts"], "before": public(before)}
+        self.state.setdefault("per_recovery_allowance", []).append(audit)
         self.journal.evidence(self.state)
-        response = self.http.recover(receipt)
-        raw = sha(response.body)
-        require(response.status == 200 and raw == self.expected_raw
-                and "no-store" in response.headers.get("cache-control", "").lower(),
-                "Recovery HTTP, cache or raw checksum mismatch")
-        self.state["recovered_raw_sha256"].append(raw)
-        self.journal.evidence(self.state)
+        try:
+            response = self.http.recover(receipt)
+            raw = sha(response.body)
+            audit["http"] = response.status
+            require(response.status == 200 and raw == self.expected_raw
+                    and "no-store" in response.headers.get("cache-control", "").lower(),
+                    "Recovery HTTP, cache or raw checksum mismatch")
+            self.state["recovered_raw_sha256"].append(raw)
+            self.journal.evidence(self.state)
+        finally:
+            after = self.http.allowance()
+            audit["after"] = public(after)
+            self.journal.evidence(self.state)
+            same(before, after)
         return response
 
 
