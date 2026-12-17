@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import signal
 import subprocess
+import stat
 import sys
 import time
 import warnings
@@ -178,6 +179,21 @@ class RailwayQuota:
         raise CheckFailure("Staging limit read-back not verified")
 
 
+class NormalLimitQuota:
+    """Safest mode: require the existing one-case quota; never mutate Railway."""
+    def __init__(self, http):
+        self.http = http
+
+    def preflight(self):
+        snapshot = self.http.allowance()
+        require(snapshot.limit == 1 and snapshot.used_today == 0 and snapshot.remaining == 1,
+                "Normal-limit mode requires an unused daily case")
+
+    def set_limit(self, limit):
+        require(type(limit) is int and limit == 1, "Normal-limit mode cannot change quota")
+        require(self.http.allowance().limit == 1, "Normal staging limit no longer verified")
+
+
 class ExactReads:
     def __init__(self, http, expected_raw, journal, state):
         self.http, self.expected_raw, self.journal, self.state = http, expected_raw, journal, state
@@ -191,7 +207,9 @@ class ExactReads:
         self.journal.evidence(self.state)
         response = self.http.recover(receipt)
         raw = sha(response.body)
-        require(response.status == 200 and raw == self.expected_raw, "Recovery HTTP or raw checksum mismatch")
+        require(response.status == 200 and raw == self.expected_raw
+                and "no-store" in response.headers.get("cache-control", "").lower(),
+                "Recovery HTTP, cache or raw checksum mismatch")
         self.state["recovered_raw_sha256"].append(raw)
         self.journal.evidence(self.state)
         return response
@@ -224,6 +242,7 @@ def execute(quota, http, analysis, journal, passphrase, expected_used, expected_
     receipt = secrets.token_hex(32)
     journal.checkpoint(receipt, baseline.visitor_id, passphrase)
     state = {"scope": "staging", "baseline": public(baseline), "restore_pending": True,
+             "quota_mode": "read_only_normal_limit" if isinstance(quota, NormalLimitQuota) else "scoped_mutation",
              "analysis_posts": 0, "recovery_attempts": 0, "recovered_raw_sha256": [],
              "receipt_sha256": sha(bytes.fromhex(receipt)), "result": "incomplete"}
     journal.evidence(state)  # durable before any quota mutation
@@ -345,6 +364,19 @@ def secret_prompt(prompt):
         return getpass.getpass(prompt)
 
 
+def read_passphrase_file(path):
+    """Allow a trusted local executor to supply its private key without logging it."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_mode & 0o077 == 0 and 16 <= info.st_size <= 256,
+                "Private owner-only key file required")
+        value = stream.read(257).decode("utf-8").rstrip("\r\n")
+    require(16 <= len(value) <= 256, "Invalid private key file")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--journal", required=True, type=Path)
@@ -352,6 +384,10 @@ def main():
     modes.add_argument("--restore-only", action="store_true")
     modes.add_argument("--recover-only", action="store_true")
     parser.add_argument("--approve-one-live-case", action="store_true")
+    parser.add_argument("--normal-limit-only", action="store_true",
+                        help="Do not change any Railway configuration; use the existing unused daily case")
+    parser.add_argument("--private-key-file", type=Path,
+                        help="Owner-only persistent key file; never printed or passed as a secret argument")
     parser.add_argument("--expected-used", type=int)
     parser.add_argument("--expected-day")
     parser.add_argument("photos", nargs="*", type=Path)
@@ -361,30 +397,39 @@ def main():
             parser.error("Restore-only never accepts analysis arguments")
     elif not (args.approve_one_live_case and args.expected_used is not None and args.expected_day and len(args.photos) == 6):
         parser.error("Fresh explicit approval, expected ledger and six verified photos required")
-    if not args.restore_only and not sys.stdin.isatty():
+    if args.normal_limit_only and not (args.approve_one_live_case and args.expected_used == 0):
+        parser.error("Normal-limit-only requires explicit approval and expected used=0")
+    if args.private_key_file and (args.restore_only or not (args.normal_limit_only or args.recover_only)):
+        parser.error("Private-key-file mode only allowed for normal-limit or recovery-only operation")
+    if not args.restore_only and not args.private_key_file and not sys.stdin.isatty():
         parser.error("Interactive owner approval and encryption passphrase required")
     journal = None
     try:
         if not (args.restore_only or args.recover_only):
             verify_inputs(args.photos)
             analysis = OneCaseAnalysisHTTP(args.photos)
-            if input("Type APPROVE ONE STAGING CASE after Jerry authorizes this run: ") != "APPROVE ONE STAGING CASE":
-                raise CheckFailure("Approval declined")
-            passphrase = secret_prompt("Private receipt encryption passphrase (retain securely): ")
-            require(len(passphrase) >= 16 and passphrase == secret_prompt("Confirm passphrase: "), "Passphrase mismatch or too short")
+            if args.private_key_file:
+                passphrase = read_passphrase_file(args.private_key_file)
+            else:
+                if input("Type APPROVE ONE STAGING CASE after Jerry authorizes this run: ") != "APPROVE ONE STAGING CASE":
+                    raise CheckFailure("Approval declined")
+                passphrase = secret_prompt("Private receipt encryption passphrase (retain securely): ")
+                require(len(passphrase) >= 16 and passphrase == secret_prompt("Confirm passphrase: "), "Passphrase mismatch or too short")
         journal = Journal(args.journal, create=not (args.restore_only or args.recover_only))
         http = StagingRecoveryHTTP()
-        quota = RailwayQuota(http)
+        quota = NormalLimitQuota(http) if args.normal_limit_only else RailwayQuota(http)
         if args.restore_only:
             state = json.loads((journal.folder / "evidence.json").read_bytes())
             require(state.get("scope") == "staging" and state.get("restore_pending") is True, "No unresolved staging restoration")
+            if state.get("quota_mode") == "read_only_normal_limit":
+                quota = NormalLimitQuota(http)
             with cleanup_signals():
                 restore(quota, http, journal, state)
             print("Normal staging limit confirmed; no analysis or recovery attempted.")
             return 0
         if args.recover_only:
             state = json.loads((journal.folder / "evidence.json").read_bytes())
-            passphrase = secret_prompt("Private receipt encryption passphrase: ")
+            passphrase = read_passphrase_file(args.private_key_file) if args.private_key_file else secret_prompt("Private receipt encryption passphrase: ")
             state = resume_recovery(http, journal, state, passphrase)
             print(json.dumps(state, sort_keys=True))
             return 0
