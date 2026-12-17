@@ -188,6 +188,63 @@ class RunnerTests(unittest.TestCase):
             finally:
                 journal.close()
 
+    def test_normal_quota_success_never_mutates_railway(self):
+        fake = Fake()
+        fake.used = 0
+        quota = runner.NormalLimitQuota(fake)
+        with tempfile.TemporaryDirectory() as folder:
+            journal = runner.Journal(Path(folder)/"private", create=True)
+            try:
+                hashes = tuple(x[1] for x in verify_six_previews(fake.report))
+                with patch.object(runner.subprocess, "run", side_effect=AssertionError("No Railway CLI allowed")):
+                    state = runner.execute(quota, fake, fake, journal, PASSPHRASE, 0, DAY, hashes)
+                self.assertEqual(state["result"], "pass")
+                self.assertEqual(state["quota_mode"], "read_only_normal_limit")
+                self.assertEqual((fake.used, fake.limit, fake.calls, fake.reads), (1,1,2,2))
+                self.assertEqual(fake.limits, [])
+            finally:
+                journal.close()
+
+    def test_normal_quota_failure_and_restore_no_mutation(self):
+        fake = Fake("signal")
+        fake.used = 0
+        quota = runner.NormalLimitQuota(fake)
+        with tempfile.TemporaryDirectory() as folder:
+            journal = runner.Journal(Path(folder)/"private", create=True)
+            try:
+                hashes = tuple(x[1] for x in verify_six_previews(fake.report))
+                state = runner.execute(quota, fake, fake, journal, PASSPHRASE, 0, DAY, hashes)
+                self.assertEqual(state["result"], "incomplete")
+                self.assertEqual((fake.used, fake.limit, fake.reads), (1,1,0))
+                self.assertEqual(fake.limits, [])
+                self.assertFalse(state["restore_pending"])
+                self.assertTrue((journal.folder/"receipt.enc").exists())
+            finally:
+                journal.close()
+
+    def test_normal_quota_refuses_used_case_or_increase(self):
+        fake = Fake()
+        quota = runner.NormalLimitQuota(fake)
+        with self.assertRaises(runner.EvidenceMismatch):
+            quota.preflight()
+        with self.assertRaises(runner.EvidenceMismatch):
+            quota.set_limit(4)
+        self.assertEqual(fake.limits, [])
+
+    def test_key_file_permissions_and_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key = Path(folder)/"key"
+            key.write_text(PASSPHRASE)
+            key.chmod(0o600)
+            self.assertEqual(runner.read_passphrase_file(key), PASSPHRASE)
+            link = Path(folder)/"alias"
+            link.symlink_to(key)
+            with self.assertRaises(OSError):
+                runner.read_passphrase_file(link)
+            key.chmod(0o644)
+            with self.assertRaises(runner.EvidenceMismatch):
+                runner.read_passphrase_file(key)
+
     def test_cli_rejects_wrong_runtime(self):
         quota = runner.RailwayQuota(Fake())
         with patch.object(quota, "cli", return_value=b'[{"meta":{"commitHash":"wrong"},"status":"SUCCESS"}]'):
