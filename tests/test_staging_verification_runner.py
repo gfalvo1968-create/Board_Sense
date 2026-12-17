@@ -103,6 +103,10 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(result["original_sha256"], report_sha256(fake.report))
         self.assertEqual(result["original_raw_sha256"], hashlib.sha256(fake.body).hexdigest())
         self.assertEqual(result["recovered_raw_sha256"], [result["original_raw_sha256"]]*2)
+        self.assertEqual(len(result["per_recovery_allowance"]), 2)
+        for read in result["per_recovery_allowance"]:
+            self.assertEqual(read["before"], read["after"])
+            self.assertEqual(read["before"]["used_today"], 4)
         self.assertEqual(len(result["original_previews"]), 6)
         self.assertFalse(result["restore_pending"])
 
