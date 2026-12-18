@@ -185,7 +185,8 @@ def examine_photo_overlap(paths):
                     pass
         # Optional high-detail inspection; never interfere with duplicate detection
         # or the identity gate if the experimental detector cannot run.
-        if not duplicates:
+        from routes.reference_inspection_gate import staging_enabled
+        if not duplicates and staging_enabled():
             try:
                 from routes.spike_glass_registration import features as glass_features, compare as glass_compare
                 detail = [glass_features(path) for path in sampled_paths]
@@ -212,3 +213,4 @@ def examine_photo_overlap(paths):
             "independent_physical_identity_verified": False,
             "interpretation": "Diagnostic unavailable; no identity or grading inference permitted.",
         }
+

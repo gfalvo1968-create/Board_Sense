@@ -22,6 +22,7 @@ from routes.reference_loader import load_reference_data
 from routes.upload_security import UploadBodyLimitMiddleware, PrivateResponseNoStoreMiddleware, validated_board_images
 from routes.origin_security import OriginProtectionMiddleware
 from routes.case_recovery_route import router as recovery_router
+from routes.recovered_library_status import router as recovered_library_router
 
 app = FastAPI(title="Board Sense")
 app.add_middleware(UploadBodyLimitMiddleware)
@@ -58,6 +59,7 @@ app.include_router(grade_router)
 app.include_router(irm_router)
 app.include_router(market_router)
 app.include_router(recovery_router)
+app.include_router(recovered_library_router)
 
 
 @app.get("/")
@@ -244,6 +246,7 @@ async def analyze_board_case_route(
     operator_same_board_confirmation: bool = Form(False),
     item_kind: str = Form("auto"),
     case_id: Optional[str] = Form(None),
+    reference_inspection: bool = Form(False),
 ):
     """Analyze 2-6 photos of one physical board and consume one daily free-board allowance."""
     import os
@@ -254,6 +257,15 @@ async def analyze_board_case_route(
     from routes.case_reservation_client import ReservationUnavailable
     from routes import case_report_recovery_client as recovery
     from routes.case_report_recovery import RecoveryCodecError, receipt_hash
+    if reference_inspection:
+        from routes.reference_inspection_gate import rejection_status
+        rejection = rejection_status(request)
+        if rejection:
+            return JSONResponse(status_code=rejection, content={
+                "status": "reference_inspection_unavailable", "allowance_consumed": False})
+        if item_kind != "auto":
+            return JSONResponse(status_code=422, content={
+                "status": "reference_inspection_requires_board", "allowance_consumed": False})
     reservation_enabled = (os.getenv("BOARD_SENSE_CASE_RESERVATIONS") == "1"
                            and item_kind == "auto" and not gate._is_authorized_tester(request))
     if not reservation_enabled:
@@ -281,6 +293,7 @@ async def analyze_board_case_route(
     try:
         with ExitStack() as stack:
             results = []
+            reference_review = None
             with validated_board_images(files, IMAGE_DIR) as paths:
                 if item_kind == "auto":
                     from routes.free_usage_gate import _is_authorized_tester
@@ -330,10 +343,24 @@ async def analyze_board_case_route(
                             # Optional inspection must not alter the existing identity gate.
                             overlap = {"status": "unavailable", "pairs": [],
                                        "independent_physical_identity_verified": False}
+                if reference_inspection:
+                    combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
+                    # Only an already accepted case can use reference inspection.
+                    # Never pass reference output into reconciliation or economics.
+                    if (reference_inspection and combined.get("status") != "case_identity_failed"
+                            and not (combined.get("same_board_verification") or {}).get("block_reconciliation")):
+                        from routes.reference_inspection_gate import unavailable_evidence
+                        try:
+                            from starlette.concurrency import run_in_threadpool
+                            from routes.recovered_live_inspection import inspect_case
+                            reference_review = await run_in_threadpool(inspect_case, paths)
+                        except Exception:
+                            reference_review = unavailable_evidence()
             if item_kind == "processor":
                 from routes.processor_case import processor_case
                 return _attach_usage({"status": "success", "mode": "component_inspection", "photo_count": len(results), "views": results, "combined": processor_case(results)}, usage)
-            combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
+            if not reference_inspection:
+                combined = reconcile_case(results, operator_same_board_confirmation=operator_same_board_confirmation)
             if overlap is not None:
                 combined["photo_overlap_diagnostics"] = overlap
             if combined.get("status") == "case_identity_failed" or (combined.get("same_board_verification") or {}).get("block_reconciliation"):
@@ -390,6 +417,9 @@ async def analyze_board_case_route(
                 "views": results,
                 "combined": combined,
             }
+            # Explicit tester-only evidence; not part of public protected recovery.
+            if reference_inspection and reference_review is not None:
+                payload["reference_inspection"] = reference_review
             if lifecycle is not None:
                 if recovery_session is not None:
                     return lifecycle.complete_with_recovery(recovery_session, payload)
