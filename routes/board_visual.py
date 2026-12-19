@@ -74,6 +74,16 @@ def _localized_contact_geometry(hsv, gold_mask):
     return best
 
 
+def _edge_row_review(image):
+    from routes.object_gate import _possible_contact_row
+    scale = min(1.0, 1200 / max(image.shape[:2]))
+    if scale < 1:
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    return _possible_contact_row(cv2.cvtColor(image, cv2.COLOR_BGR2HSV),
+                                 cv2.cvtColor(image, cv2.COLOR_BGR2GRAY),
+                                 require_exterior=True)
+
+
 def detect_visual_features(image_path):
     visual={"wide_skinny_board":False,"possible_ram":False,"gold_finger_edge":False,"gold_edge_color_cue":False,"gold_finger_geometry":False,"repeated_edge_contacts":False,"gold_contact_count":0,"gold_contact_side":None,"gold_contact_spacing_cv":None,"gold_contact_size_cv":None,"possible_large_ic_chips":False,"aspect_ratio":0.0,"gold_ratio":0.0,"dark_component_density":0.0,"large_dark_components":0}
     try:
@@ -93,5 +103,7 @@ def detect_visual_features(image_path):
             x,y,w,h=cv2.boundingRect(contour)
             if a/max(w*h,1)>=.55:qualifying_components+=1;qualifying_area+=a
         visual["large_dark_components"]=qualifying_components;visual["dark_component_density"]=round(float(qualifying_area/image_area),4);visual["possible_large_ic_chips"]=bool(qualifying_components>=2)
+        if not geom["confirmed"]:
+            visual["edge_row_review"] = _edge_row_review(image)
     except Exception as exc:print(f"[Board Visual Error] {exc}")
     return visual

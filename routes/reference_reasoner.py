@@ -20,6 +20,8 @@ def build_reference_matches(features,visual,motherboard,power,board_type):
  if ram:_add(h,"RAM / Memory Module",4,"Memory-module geometry detector fired")
  if aspect>=2.8:_add(h,"RAM / Memory Module",2,f"Long narrow aspect ratio ({aspect:.2f}:1)")
  if gold:_add(h,"Expansion / Gold Finger Card",6,"Strict repeated edge-contact geometry confirmed")
+ elif visual.get("edge_row_review"):
+  _add(h,"Possible expansion card",3,"Aligned contact-like rows with a gap beside the board edge. Inspect the connector and bracket. Plating is unverified.")
  elif raw_gold:_add(h,"Expansion / Gold Finger Card",1,"Gold-colored edge cue only; strict finger geometry not confirmed")
  if dense:_add(h,"Motherboard / Logic Board",2,"Dense logic population");_add(h,"Mixed Consumer Control Board",2,"Dense mixed control circuitry")
  if large_ics:_add(h,"Motherboard / Logic Board",2,"Large IC packages support logic architecture");_add(h,"Mixed Consumer Control Board",1,"Large IC packages support control logic")

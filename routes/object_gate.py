@@ -272,10 +272,19 @@ def _contact_windows(hsv, gray):
                 if strength > 0.6 and v.std() > 3:
                     yield (round(float(v.std()), 1), int(k), int(x), int(y), size, turn)
 
-def _possible_contact_row(hsv, gray):
+def _possible_contact_row(hsv, gray, *, require_exterior=False):
     """Require separated aligned windows of similar pitch with an intervening dark gap. Review only."""
     seen = {}
     for count, (contrast, k, x, y, size, t) in enumerate(_contact_windows(hsv, gray)):
+        if require_exterior:
+            # Opposite the green substrate, require a visible non-board margin.
+            depth = size // 8
+            strip = np.rot90(hsv, t)[y+3*depth:y+5*depth, x-size//2:x+size//2]
+            if strip.shape[0] != 2*depth:
+                continue
+            green = cv2.inRange(strip, (32, 42, 9), (102, 255, 255))
+            if cv2.countNonZero(green) > green.size * 0.2:
+                continue
         if count >= 1200:
             return False
         group = seen.setdefault((t, size), [])

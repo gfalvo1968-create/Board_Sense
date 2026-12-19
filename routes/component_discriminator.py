@@ -8,6 +8,19 @@ import cv2
 import numpy as np
 from routes.board_region import board_region_mask, region_on_board
 
+def _winding_has_board_support(mask, x, y, w, h):
+    """A contour clipped to the PCB rim can be a row of edge contacts."""
+    margin = max(2, round(min(w, h) * 0.1))
+    left, right = x - margin, x + w + margin
+    top, bottom = y - margin, y + h + margin
+    if left < 0 or top < 0 or right > mask.shape[1] or bottom > mask.shape[0]:
+        return False
+    # Require board beyond each side, tolerating isolated holes in the mask.
+    sides = (mask[y:y+h, left:x], mask[y:y+h, x+w:right],
+             mask[top:y, x:x+w], mask[y+h:bottom, x:x+w])
+    return all(np.count_nonzero(side) >= side.size / 2 for side in sides)
+
+
 def _board_mask(image):
     return board_region_mask(image)
 
@@ -288,6 +301,8 @@ def discriminate_components(image_path):
                 if aspect>5.0 or rect<.28:continue
                 roi_edges=edges[y:y+h,x:x+w];edge_density=cv2.countNonZero(roi_edges)/max(1,roi_edges.size)
                 if edge_density<.105:continue
+                if not _winding_has_board_support(mask, x, y, w, h):
+                    continue
                 box = tuple(int(v * inv) for v in (x, y, w, h))
                 if _nested_in_power_package(box, regions):
                     continue

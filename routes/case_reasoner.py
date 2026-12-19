@@ -57,6 +57,38 @@ def _mixed_power_control_case(results):
   if _edge_geometry_confirmed(r):edge_views.append(i)
  supported=bool(candidate_views or(power_views and logic_views))
  return {"supported":supported,"power_views":power_views,"logic_views":logic_views,"mixed_candidate_views":candidate_views,"large_power_package_views":package_views,"edge_geometry_views":edge_views,"raw_edge_color_views":raw_edge_views,"max_power_score":max_power,"max_raw_power_score":max_raw_power,"max_power_blocks":max_blocks,"max_large_round_components":max_rounds,"max_large_power_package_like":max_packages,"rule":"After same-board verification, raw physical power-stage evidence survives logic penalties. Strict repeated edge-contact geometry is required before an edge identity can vote."}
+def _review_card_subtype(combined, results):
+    """Only refine an unresolved or generic low-confidence subtype."""
+    subtype = combined.get("equipment_subtype") or {}
+    if combined.get("board_type") not in ("General PCB", "Dense Logic / Controller Board"):
+        return
+    if subtype.get("confidence") != "low" or subtype.get("subtype") not in (
+        "Unresolved Equipment Family", "Embedded / Proprietary Main Logic Board"
+    ):
+        return
+    supporting = []
+    shapes = set()
+    for i, view in enumerate(results, 1):
+        top = (view.get("reference_intelligence") or {}).get("top_hypothesis") or {}
+        fp = view.get("physical_fingerprint") or {}
+        if (view.get("visual") or {}).get("edge_row_review") is not True:
+            continue
+        if top.get("type") != "Possible expansion card" or not fp.get("available"):
+            continue
+        # Reject repeated identical geometry. This does not prove physical identity.
+        if not fp.get("board_aspect"):
+            continue
+        shapes.add((fp["board_aspect"], fp.get("board_area_ratio")))
+        supporting.append(i)
+    if len(shapes) < 2:
+        return
+    evidence = ["Multiple views show aligned contact-like rows with a gap. Inspect the connector and mounting bracket. Plating remains unverified."]
+    candidate = dict(subtype="Possible expansion card", evidence=evidence,
+                     supporting_views=supporting, inspection_only=True)
+    subtype.update(candidate)
+    subtype["candidates"] = [dict(candidate, score=3)] + subtype.get("candidates", [])[:4]
+
+
 def reconcile_case(results, operator_same_board_confirmation=False):
  if not results:return{"board_type":"Unknown Board","confidence":0,"model":"SPIKE Multi-Photo Case Reasoner v0.19"}
  identity=verify_same_board(results, operator_confirmed=operator_same_board_confirmation)
@@ -106,6 +138,8 @@ def reconcile_case(results, operator_same_board_confirmation=False):
  if identity.get("status") in ("IDENTITY_UNCERTAIN", "OPERATOR_CONFIRMED_SAME_BOARD"):combined["confidence"]=min(combined["confidence"],65);combined["recommendation"]=identity.get("identity_next_step") or "Add a clear full-board photo."
  if combined.get("grade")=="MANUAL REVIEW":
   combined["insight"]={"summary":combined["grade_notes"],"recommendation":combined["recommendation"],"next_steps":["Confirm buyer category by manual inspection."]}
+ if identity.get("same_board") is True and not (hard or mixed["supported"] or keypad_views or confirmed_edge):
+  _review_card_subtype(combined, results)
  combined["three_answers"]=_three_answers(combined,identity,condition,combined["recovery_economics"])
  combined["model"]=" + ".join(filter(None,[winner.get("model","Board Sense"),"SPIKE Multi-Photo Case Reasoner v0.19",identity.get("version"),cross.get("model"),(combined.get("equipment_subtype") or {}).get("model"),(combined.get("recovery_grade_guard") or {}).get("model"),condition.get("mode"),combined["recovery_economics"].get("mode")]))
  return combined
