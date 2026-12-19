@@ -64,6 +64,9 @@ def reconcile_case(results, operator_same_board_confirmation=False):
   multiple=str(identity.get("status","")).startswith("MULTIPLE_BOARDS")
   label="Multiple Boards / Case Split Required" if multiple else "Same-Board Identity Uncertain"
   advice="Separate the photos into one case per physical board and analyze again." if multiple else "Confirm every photo shows the same board or add clearer full-board views."
+  if identity.get("status") in ("NON_BOARD_VIEW_REQUIRES_RETAKE","PCB_REVIEW_REQUIRES_RETAKE"):
+   label="Board photos need review"
+   advice=identity["identity_next_step"]
   return{"status":"case_identity_failed","board_type":label,"grade":"UNRESOLVED","confidence":0,"score":0,"recommendation":advice,"same_board_verification":identity,"three_answers":{"identity":{"question":"What is it?","answer":label,"case_identity_status":identity.get("status")},"recovery":{"question":"What recovery value is physically supported?","grade":"WITHHELD"},"economics":{"question":"What should we do with it?","winner":None}},"model":"SPIKE Multi-Photo Case Reasoner v0.19 + "+identity["version"]}
  hard=[]
  for i,r in enumerate(results):

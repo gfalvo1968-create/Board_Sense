@@ -56,6 +56,17 @@ class CaseIdentityGuardTests(unittest.TestCase):
         self.assertEqual(result["status"], "MULTIPLE_BOARDS_SUSPECTED")
         self.assertTrue(result["block_reconciliation"])
 
+    def test_operator_cannot_merge_unknown_or_component_into_board_case(self):
+        front = view()
+        front["object_gate"] = {"mode": "board"}
+        for kind in ("unknown", "component"):
+            with self.subTest(kind=kind):
+                other = view()
+                other["object_gate"] = {"mode": kind, "label": "unverified object"}
+                result = verify_same_board([front, other], operator_confirmed=True)
+                self.assertTrue(result["block_reconciliation"])
+                self.assertEqual(result["status"], "NON_BOARD_VIEW_REQUIRES_RETAKE")
+
     def test_operator_cannot_override_separate_boards_in_one_frame(self):
         photos = [view(), view()]
         photos[0]["board_blueprint"] = {"frame_identity_gate": {"block_analysis": True, "confidence": 92}}

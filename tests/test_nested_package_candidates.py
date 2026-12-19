@@ -33,6 +33,17 @@ class NestedPackageCandidateTests(unittest.TestCase):
             self.assertEqual(population['count'],0)
             self.assertFalse(population['processor'])
 
+    def test_large_nested_face_not_promoted_to_power(self):
+        image=self.scene()
+        cv2.rectangle(image,(350,200),(590,440),(40,40,40),-1)
+        cv2.rectangle(image,(425,275),(515,365),(160,160,160),-1)
+        result=self.analyze(image)
+        self.assertFalse(any(r['type']=='Large power package / module candidate'
+                             and r['x']<590 and r['x']+r['w']>350
+                             and r['y']<440 and r['y']+r['h']>200
+                             for r in result['regions']))
+        self.assertEqual(result['large_power_package_like'],0)
+
     def test_holes_green_footprints_and_off_board_faces_do_not_qualify(self):
         image=self.scene()
         cv2.circle(image,(400,300),55,(30,30,30),-1)

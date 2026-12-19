@@ -42,7 +42,8 @@ class CaseRecoveryOrderTests(unittest.TestCase):
             original = deepcopy(views)
             for order in permutations(views):
                 with self.subTest(label=label, scores=[r["score"] for r in order]):
-                    case = reconcile_case(list(order))
+                    self.assertEqual(reconcile_case(list(order))["status"], "case_identity_failed")
+                    case = reconcile_case(list(order), operator_same_board_confirmation=True)
                     self.assertEqual(case["score"], 9)
                     expected_grade = "LOW" if label == "Edge-Connector Board" else "MEDIUM"
                     self.assertEqual(case["grade"], expected_grade)
@@ -57,7 +58,8 @@ class CaseRecoveryOrderTests(unittest.TestCase):
         weaker = board_view(5, 8)
         stronger = board_view(9, 24)
         for order in permutations([weaker, stronger, deepcopy(stronger)]):
-            case = reconcile_case(list(order))
+            self.assertEqual(reconcile_case(list(order))["status"], "case_identity_failed")
+            case = reconcile_case(list(order), operator_same_board_confirmation=True)
             self.assertEqual(case["score"], 9)
             self.assertEqual(case["case_analysis"]["independent_evidence_patterns"], 1)
             self.assertTrue(case["case_analysis"]["duplicate_evidence_guard"]["active"])
@@ -65,9 +67,10 @@ class CaseRecoveryOrderTests(unittest.TestCase):
     def test_higher_confidence_still_outranks_a_higher_recovery_score(self):
         views = [board_view(5, 8, confidence=90), board_view(9, 24)]
         for order in permutations(views):
-            case = reconcile_case(list(order))
+            self.assertEqual(reconcile_case(list(order))["status"], "case_identity_failed")
+            case = reconcile_case(list(order), operator_same_board_confirmation=True)
             self.assertEqual(case["score"], 5)
-            self.assertEqual(case["confidence"], 90)
+            self.assertEqual(case["confidence"], 65)  # Operator confirmation caps reported confidence.
 
     def test_recovery_tie_cannot_override_separate_boards_in_one_frame(self):
         views = [board_view(5, 8), board_view(9, 24)]

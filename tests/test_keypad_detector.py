@@ -59,7 +59,8 @@ class KeypadDetectorTests(unittest.TestCase):
         front["keypad_intelligence"]={"supported":True,"contact_count":18}
         back=deepcopy(front);back.pop("keypad_intelligence");back["board_type"]="Power-Control / Controller Board"
         for views in ([front,back],[back,front]):
-            case=reconcile_case(views)
+            self.assertEqual(reconcile_case(views)["status"], "case_identity_failed")
+            case = reconcile_case(views, operator_same_board_confirmation=True)
             self.assertEqual(case["board_type"],"Keypad / Handheld Controller Board")
             self.assertEqual(case["score"],3)
             self.assertEqual(case["grade"],"MANUAL REVIEW")

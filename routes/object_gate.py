@@ -117,6 +117,38 @@ def _localized_pcb_evidence(hsv, edges, components, scale_x=1.0, scale_y=1.0):
     return best
 
 
+def _dark_board_local_edge_ratio(gray, edges):
+    """Candidate circuit texture inside a dark object on a light background.
+
+    This is only supporting evidence. A dark sheet or piece of fabric must
+    never qualify without independent electronic construction signals.
+    """
+    h, w = gray.shape[:2]
+    border = np.concatenate((gray[:max(2, h//20), :].ravel(),
+                             gray[-max(2, h//20):, :].ravel(),
+                             gray[:, :max(2, w//20)].ravel(),
+                             gray[:, -max(2, w//20):].ravel()))
+    background = float(np.median(border))
+    if background < 155:
+        return {"supported": False, "edge_ratio": 0.0, "surface_ratio": 0.0}
+    threshold = int(min(125, background - 45))
+    mask = np.uint8(gray < threshold) * 255
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((11, 11), np.uint8))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return {"supported": False, "edge_ratio": 0.0, "surface_ratio": 0.0}
+    contour = max(contours, key=cv2.contourArea)
+    surface_ratio = cv2.contourArea(contour) / max(1, h*w)
+    if not .10 <= surface_ratio <= .80:
+        return {"supported": False, "edge_ratio": 0.0, "surface_ratio": round(surface_ratio, 4)}
+    isolated = np.zeros_like(gray)
+    cv2.drawContours(isolated, [contour], -1, 255, -1)
+    local_edge_ratio = cv2.countNonZero(cv2.bitwise_and(edges, isolated)) / max(1, cv2.countNonZero(isolated))
+    return {"supported": bool(local_edge_ratio >= .045),
+            "edge_ratio": round(local_edge_ratio, 4),
+            "surface_ratio": round(surface_ratio, 4)}
+
+
 def _speaker_signature(gray, board_score, foreground_ratio):
     """Conservative loudspeaker geometry check.
 
@@ -206,6 +238,66 @@ def _speaker_signature(gray, board_score, foreground_ratio):
     return max(0,min(100,int(score))),evidence,m
 
 
+def _contact_windows(hsv, gray):
+    """Find repeated dark gaps across warm strips adjoining a green surface."""
+    budget = 3000
+    for turn in range(4):
+        g = np.rot90(gray, turn)
+        h = np.rot90(hsv, turn)
+        green = cv2.inRange(h, (32, 42, 9), (102, 255, 255))
+        warm = cv2.inRange(h, (4, 40, 24), (32, 255, 255))
+        for size in (64, 96, 144, 216):
+            depth = size // 8
+
+            def avg(mask, dy):
+                return cv2.boxFilter(mask, cv2.CV_32F, (size, dy), borderType=cv2.BORDER_CONSTANT)
+            good = (avg(warm, depth) > 100) & (np.roll(avg(green, depth * 3), depth * 4, axis=0) > 185)
+            good[:depth * 6] = False
+            for y, x in np.argwhere(good[::4, ::depth]) * [4, depth]:
+                if x < size // 2 or x + size // 2 > g.shape[1]:
+                    continue
+                budget -= 1
+                if y + depth // 2 > g.shape[0]:
+                    continue
+                if budget < 0:
+                    return
+                roi = g[y - depth // 2:y + depth // 2, x - size // 2:x + size // 2]
+                line = roi.mean(axis=0)
+                v = line - cv2.blur(line[None, :], (depth | 1, 1))[0]
+                spec = np.abs(np.fft.rfft(v)) ** 2
+                k = int(np.argmax(spec))
+                if not 8 <= k <= 17:
+                    continue
+                strength = spec[k - 1:k + 2].sum() / (spec.sum() + 1e-06)
+                if strength > 0.6 and v.std() > 3:
+                    yield (round(float(v.std()), 1), int(k), int(x), int(y), size, turn)
+
+def _possible_contact_row(hsv, gray):
+    """Require separated aligned windows of similar pitch with an intervening dark gap. Review only."""
+    seen = {}
+    for count, (contrast, k, x, y, size, t) in enumerate(_contact_windows(hsv, gray)):
+        if count >= 1200:
+            return False
+        group = seen.setdefault((t, size), [])
+        for px, py, pk, other in group:
+            dx = abs(px - x)
+            if dx < size * 1.4 or abs(py - y) > dx * 0.12 or abs(k - pk) > (2 if min(contrast, other) > 8 else 1):
+                continue
+            n = int(dx)
+            xs = np.linspace(px, x, n).astype(int)
+            ys = np.linspace(py, y, n).astype(int)
+            line = np.rot90(gray, t)[ys, xs].astype(float)
+            pitch = size / k
+            margin = size // 3
+            ref = min(np.median(line[:margin]), np.median(line[-margin:]))
+            span = int(1.3 * pitch)
+            if np.convolve(line[margin:-margin], np.ones(span) / span, 'valid').min() < ref * 0.55:
+                return True
+        if len(group) < 160:
+            group.append((x, y, k, contrast))
+    return False
+
+
 def classify_object(image_path):
     result={"mode":"unknown","label":"Unknown object","confidence":35,
             "model":"SPIKE Object Gate v0.6",
@@ -241,6 +333,15 @@ def classify_object(image_path):
         contact=int(comps.get("contact_pad_like",0)); block=int(comps.get("transformer_relay_like",0))
         solder=int(comps.get("solder_joint_like",0)); solder_side=int(comps.get("solder_side_likelihood",0))
         major=ic+cap+block
+        # Power candidates are supplementary construction evidence, not
+        # confirmed component identities. Do not count them as major ICs.
+        power_packages=int(comps.get("large_power_package_like",0))
+        windings=int(comps.get("magnetic_winding_like",0))
+        power_review_support=(
+            power_packages>=1 and windings>=1
+            and foreground_ratio>=.12 and rectangularity>=.50
+            and edge_ratio>=.025 and color_ratio>=.10
+        )
 
         # Structural PCB evidence. Color helps, but no color is mandatory.
         board_score=0
@@ -260,6 +361,33 @@ def classify_object(image_path):
         if contact>=4: board_score+=6
         if color_ratio>=0.22: board_score+=12
         elif color_ratio>=0.10: board_score+=7
+
+        # Borderline black laptop PCB: require multiple independent structural
+        # signals, rather than lowering the universal PCB threshold. A dark
+        # solder mask is only context, never enough to classify a blank panel.
+        # Mounted components or solder/trace evidence must corroborate edges.
+        dark_laptop_support = (
+            color_ratio >= .10
+            and foreground_ratio >= .12
+            and edge_ratio >= .025
+            and (
+                major >= 2
+                or solder_side >= 50
+                or (contact >= 4 and solder >= 4)
+            )
+        )
+        if dark_laptop_support:
+            board_score += 8
+
+        dark_surface = _dark_board_local_edge_ratio(gray, edges)
+        # Strong local circuit detail helps only when the component detector
+        # independently sees electronic construction; the global threshold
+        # and non-PCB/speaker veto remain intact.
+        if dark_surface["supported"] and (
+            major >= 1 or solder_side >= 40 or
+            solder >= 4 or contact >= 4
+        ):
+            board_score += 16
 
         # Rescue visibly board-scale circuitry even if mask/substrate color is odd.
         structural_rescue = foreground_ratio>=0.16 and edge_ratio>=0.045 and (major>=2 or solder_side>=55)
@@ -298,6 +426,7 @@ def classify_object(image_path):
                                   "ic_like":ic,"capacitor_like":cap,"contact_pad_like":contact,
                                   "solder_joint_like":solder,"solder_side_likelihood":solder_side,"power_block_like":block}})
         result["metrics"]["localized_pcb_evidence"] = localized
+        result["metrics"]["dark_surface_local_evidence"] = dark_surface
 
         # Speaker guard runs before PCB/component routing, but only on a strong
         # large-scale circular signature. It deliberately makes no magnet-chemistry claim.
@@ -322,6 +451,50 @@ def classify_object(image_path):
             result["message"]="Board evidence is strong enough to continue into Board Sense grading."
             return result
 
+        # Non-grading review route for the reverse side of dark, irregular PCBs.
+        # This does NOT confirm board identity: neither colored substrate nor
+        # internal edges establishes components, pads, or recoverable material.
+        # Keep object gate's original >=58 verified-board threshold unchanged.
+        review_candidate = (
+            dark_surface["supported"]
+            and dark_surface["edge_ratio"] >= .065
+            and .10 <= dark_surface["surface_ratio"] <= .45
+            and foreground_ratio >= .12
+            and rectangularity >= .50
+            and board_score >= 40
+            and speaker_score < 82
+            and component_score < 58
+        )
+        result["metrics"]["power_construction_review"] = {
+            "supported": bool(power_review_support),
+            "power_package_candidates": power_packages,
+            "winding_candidates": windings,
+        }
+        if (power_review_support and board_score>=40 and speaker_score<82
+                and camera_score<65 and component_score<58):
+            result.update({
+                "mode":"pcb_review",
+                "label":"Possible populated power PCB / manual verification required",
+                "confidence":min(49,max(30,int(board_score))),
+                "evidence":["Board-scale geometry and circuit texture",
+                            "Power-package and winding candidates require confirmation"],
+                "message":"Possible power PCB. Inspect both sides; automatic grading remains withheld until PCB identity is confirmed.",
+            })
+            return result
+
+        if review_candidate:
+            result.update({
+                "mode": "pcb_review",
+                "label": "PCB-like object / manual verification required",
+                "confidence": min(49, max(30, int(board_score))),
+                "evidence": [
+                    "Dark board-scale surface with localized internal edge patterns",
+                    "Electronic components, solder joints, and board identity NOT confirmed",
+                ],
+                "message": "Possible PCB construction detected, but insufficient independent evidence for automated grading. Inspect both sides or use the verified multi-photo case.",
+            })
+            return result
+
         if camera_score>=65:
             result.update({"mode":"component","label":"Phone camera / optical module","confidence":max(65,min(94,camera_score)),
                            "evidence":["Compact loose electronic module detected","Circular lens-like structure detected","Insufficient whole-PCB structural evidence"],
@@ -331,6 +504,13 @@ def classify_object(image_path):
             result.update({"mode":"component","label":"Loose electronic component / module","confidence":max(58,min(90,component_score)),
                            "evidence":["Compact foreground object detected","Insufficient whole-PCB structural evidence"],
                            "message":"Component mode selected; board-specific grading was intentionally skipped."})
+            return result
+        if _possible_contact_row(hsv, gray):
+            result.update(mode="pcb_review", label="Possible edge-connector board",
+                          confidence=min(49, max(30, board_score)),
+                          evidence=["Two aligned repeating contact-like patterns with a gap"],
+                          message="Show the full component side and connector in even light. Grade withheld.")
+            result["metrics"]["possible_contact_row"] = True
             return result
         result["confidence"]=max(30,min(57,max(board_score,component_score,speaker_score)))
         result["evidence"]=["Input does not yet meet the confidence threshold for board or component mode."]

@@ -208,6 +208,42 @@ def verify_same_board(results, operator_confirmed=False):
     if physical_outlier and not strong_split:
         reasons.append("The conflict does not establish two independently coherent board groups; identity needs review.")
 
+    # A multi-photo upload may include a genuine low-detail reverse face
+    # classified as pcb_review. It is not independent proof of board identity.
+    # Conversely, a view identified as a loose component or unknown object
+    # is not permitted into whole-board reconciliation, even with an operator
+    # checkbox. Missing object_gate data is retained for legacy test fixtures.
+    unsupported_views = []
+    review_views = []
+    for i, view in enumerate(results, 1):
+        gate = view.get("object_gate") or {}
+        mode = str(gate.get("mode") or "").lower()
+        if mode in ("component", "unknown"):
+            unsupported_views.append({"view": i, "mode": mode, "label": gate.get("label")})
+        elif mode == "pcb_review":
+            review_views.append(i)
+    if unsupported_views:
+        return {
+            "version": version,
+            "status": "NON_BOARD_VIEW_REQUIRES_RETAKE",
+            "same_board": None,
+            "confidence": 0,
+            "block_reconciliation": True,
+            "whole_view_count": 0,
+            "unsupported_views": unsupported_views,
+            "identity_next_step": "Replace the unconfirmed non-board photo with a clearer view of the same physical PCB before continuing.",
+            "reasons": ["A whole-board case contains a view that has not passed PCB candidate screening."],
+            "rule": "Operator confirmation never converts a non-board or unknown object into PCB evidence.",
+        }
+    if review_views:
+        return {
+            "version": version, "status": "PCB_REVIEW_REQUIRES_RETAKE",
+            "block_reconciliation": True, "same_board": None, "confidence": 0,
+            "pcb_review_views": review_views, "whole_view_count": len(whole_views),
+            "identity_next_step": "Replace the manual-review views with clear full-board photos.",
+            "reasons": ["A manual-review view cannot support automatic grading."],
+        }
+
     if operator_confirmed and not strong_split:
         return {
             "version": version,
