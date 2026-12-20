@@ -103,7 +103,9 @@ def reconcile_case(results, operator_same_board_confirmation=False):
  if identity.get("reference_only_views"):
   condition=dict(condition="INSPECTION NEEDED",remaining_recovery_opportunity="INSPECTION REQUIRED")
   economics=dict(winner=None,needs_values=True,message="Inspection only. No payout estimated.")
-  case=dict(board_type="General PCB",confidence=0,grade="MANUAL REVIEW",score=0,
+  front=next(r for i,r in enumerate(results,1) if i not in identity["reference_only_views"])
+  family_confidence=max(0,min(60,int(front.get("confidence") or 0)))
+  case=dict(board_type="General PCB",confidence=family_confidence,grade="MANUAL REVIEW",score=0,
             pay_dirt_ready=False,signals={},same_board_verification=identity,
             case_analysis=dict(views_analyzed=2,identity_gate=identity,reference_only_views=identity["reference_only_views"]),
             equipment_subtype=dict(subtype="Possible expansion card",inspection_only=True),
