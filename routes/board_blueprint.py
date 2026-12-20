@@ -100,7 +100,7 @@ def _inspection_contact_row(image, board_mask):
  xs=np.array([p[0] for p in best]);spacing=np.diff(xs)
  if np.median(spacing)<=0 or np.count_nonzero(spacing<=np.median(spacing)*1.55)<len(spacing)*.7:return None
  x=min(p[0] for p in best);y=min(p[1] for p in best)
- return {"type":"Edge contact row candidate","x":x,"y":y,"w":max(p[0]+p[2] for p in best)-x,"h":max(p[1]+p[3] for p in best)-y,"confidence":0,"inspection_only":True}
+ return {"type":"Edge contact row candidate","x":x,"y":y,"w":max(p[0]+p[2] for p in best)-x,"h":max(p[1]+p[3] for p in best)-y,"confidence":None,"inspection_only":True}
 
 def generate_blueprint(image_path,component_regions,output_dir,edge_row_review=False):
  image=cv2.imread(str(image_path))

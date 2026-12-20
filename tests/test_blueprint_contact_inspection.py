@@ -18,6 +18,7 @@ class ContactInspectionMarker(unittest.TestCase):
         markers = [item for item in blueprint['component_index'] if item['detector_label'] == 'Edge contact row candidate']
         self.assertEqual(len(markers), 1)
         self.assertTrue(markers[0]['inspection_only'])
+        self.assertIsNone(markers[0]['confidence'])
         self.assertIn('unverified', markers[0]['context_guard'])
         with board_analysis_image(str(root / 'IMG_7113.jpeg')) as working:
             image = cv2.imread(str(working))
