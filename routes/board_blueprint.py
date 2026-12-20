@@ -3,6 +3,7 @@ import base64
 from pathlib import Path
 import math
 import cv2
+import numpy as np
 from routes.board_motherboard import detect_motherboard
 from routes.frame_identity_gate import inspect_frame
 from routes.board_region import board_region_mask, region_on_board
@@ -70,7 +71,38 @@ def _outline_withheld_reference(image):
   result.update({"delivery_mode":"inline_reference_no_store","image_url":"data:image/jpeg;base64,"+base64.b64encode(encoded.tobytes()).decode("ascii"),"marker_count":0,"coordinate_space":{"kind":"source_image_pixels","width":w,"height":h,"preview_width":int(preview.shape[1]),"preview_height":int(preview.shape[0])}})
  return result
 
-def generate_blueprint(image_path,component_regions,output_dir):
+def _inspection_contact_row(image, board_mask):
+ """Locate repeated exposed pads beside an independently isolated PCB surface."""
+ h,w=image.shape[:2]
+ hsv=cv2.cvtColor(image,cv2.COLOR_BGR2HSV)
+ warm=cv2.inRange(hsv,np.array([10,55,120]),np.array([26,255,255]))
+ warm=cv2.morphologyEx(warm,cv2.MORPH_OPEN,np.ones((9,2),np.uint8))
+ contours,_=cv2.findContours(warm,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+ pads=[]
+ for contour in contours:
+  x,y,rw,rh=cv2.boundingRect(contour)
+  if not (w*.004<=rw<=w*.025 and h*.025<=rh<=h*.075 and rh>=rw*2.5):continue
+  if cv2.contourArea(contour)/max(1,rw*rh)<.35:continue
+  # The pad must join the PCB at its inner end; background stripes cannot qualify.
+  probe=board_mask[max(0,y-int(rh*.35)):min(h,y+int(rh*.35)),x:x+rw]
+  if probe.size and np.count_nonzero(probe)/probe.size>=.15:pads.append((x,y,rw,rh))
+ best=[]
+ for anchor in pads:
+  aligned=sorted((p for p in pads if abs(p[1]-anchor[1])<=max(6,anchor[3]*.17) and abs(p[3]-anchor[3])<=max(7,anchor[3]*.20)),key=lambda p:p[0])
+  run=[]
+  for pad in aligned:
+   if run and pad[0]-run[-1][0]>max(35,run[-1][2]*3.2):
+    if len(run)>len(best):best=run
+    run=[]
+   run.append(pad)
+  if len(run)>len(best):best=run
+ if len(best)<12:return None
+ xs=np.array([p[0] for p in best]);spacing=np.diff(xs)
+ if np.median(spacing)<=0 or np.count_nonzero(spacing<=np.median(spacing)*1.55)<len(spacing)*.7:return None
+ x=min(p[0] for p in best);y=min(p[1] for p in best)
+ return {"type":"Edge contact row candidate","x":x,"y":y,"w":max(p[0]+p[2] for p in best)-x,"h":max(p[1]+p[3] for p in best)-y,"confidence":0,"inspection_only":True}
+
+def generate_blueprint(image_path,component_regions,output_dir,edge_row_review=False):
  image=cv2.imread(str(image_path))
  if image is None:return{"available":False,"message":"Blueprint could not read the uploaded image."}
  frame_gate=inspect_frame(str(image_path));frame_version=frame_gate.get("version","SPIKE Single-Frame Board Identity Gate")
@@ -78,10 +110,15 @@ def generate_blueprint(image_path,component_regions,output_dir):
   return{"available":False,"message":"Blueprint withheld: more than one physical board or overlapping PCB regions may be present in this photo. Retake with exactly one board in frame.","component_index":[],"frame_identity_gate":frame_gate,"mode":"Board Blueprint v1.1 + "+frame_version}
  mask=board_region_mask(image)
  if not cv2.countNonZero(mask):return _outline_withheld_reference(image)
- motherboard=detect_motherboard(str(image_path));all_regions=list(component_regions or [])+list(motherboard.get("structure_regions",[]));supported=[r for r in all_regions if region_on_board(mask,r)];h,w=image.shape[:2];area=w*h;thickness=max(2,int(max(w,h)/720));fs=max(.55,min(1.05,max(w,h)/1500));radius=max(15,int(max(w,h)/62));selected=_rank_regions(supported,area,w,h);index=[]
+ motherboard=detect_motherboard(str(image_path));all_regions=list(component_regions or [])+list(motherboard.get("structure_regions",[]));supported=[r for r in all_regions if region_on_board(mask,r)]
+ if edge_row_review:
+  candidate=_inspection_contact_row(image,mask)
+  if candidate:supported.append(candidate);all_regions.append(candidate)
+ h,w=image.shape[:2];area=w*h;thickness=max(2,int(max(w,h)/720));fs=max(.55,min(1.05,max(w,h)/1500));radius=max(15,int(max(w,h)/62));selected=_rank_regions(supported,area,w,h);index=[]
  for n,r in enumerate(selected,1):
   x=min(w-1,r["x"]);y=min(h-1,r["y"]);rw=min(r["w"],max(1,w-x));rh=min(r["h"],max(1,h-y));cx=min(w-radius-2,max(radius+2,x+rw//2));cy=min(h-radius-2,max(radius+2,y+rh//2));cv2.rectangle(image,(x,y),(x+rw-1,y+rh-1),(0,255,255),thickness);cv2.circle(image,(cx,cy),radius,(0,0,0),-1);cv2.circle(image,(cx,cy),radius,(0,255,255),thickness);text=str(n);(tw,th),_=cv2.getTextSize(text,cv2.FONT_HERSHEY_SIMPLEX,fs,thickness);cv2.putText(image,text,(cx-tw//2,cy+th//2),cv2.FONT_HERSHEY_SIMPLEX,fs,(0,255,255),thickness,cv2.LINE_AA);t=r.get("type","Detected region");item={"number":n,"label":LABELS.get(t,t),"detector_label":t,"confidence":r.get("confidence"),"importance":round(r.get("_blueprint_score",0),2),"box":{"x":x,"y":y,"w":rw,"h":rh}}
   if t in CONTEXT_NOTES:item["context_guard"]=CONTEXT_NOTES[t]
+  if r.get("inspection_only"):item["inspection_only"]=True;item["context_guard"]="Repeated exposed contact shapes beside the PCB. Plating and metal content are unverified; this marker does not affect grade or value."
   if r.get("geometry_guard"):item["geometry_guard"]=r["geometry_guard"]
   index.append(item)
  max_side=1200
