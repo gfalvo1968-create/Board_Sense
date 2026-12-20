@@ -100,6 +100,18 @@ def reconcile_case(results, operator_same_board_confirmation=False):
    label="Board photos need review"
    advice=identity["identity_next_step"]
   return{"status":"case_identity_failed","board_type":label,"grade":"UNRESOLVED","confidence":0,"score":0,"recommendation":advice,"same_board_verification":identity,"three_answers":{"identity":{"question":"What is it?","answer":label,"case_identity_status":identity.get("status")},"recovery":{"question":"What recovery value is physically supported?","grade":"WITHHELD"},"economics":{"question":"What should we do with it?","winner":None}},"model":"SPIKE Multi-Photo Case Reasoner v0.19 + "+identity["version"]}
+ if identity.get("reference_only_views"):
+  condition=dict(condition="INSPECTION NEEDED",remaining_recovery_opportunity="INSPECTION REQUIRED")
+  economics=dict(winner=None,needs_values=True,message="Inspection only. No payout estimated.")
+  case=dict(board_type="General PCB",confidence=0,grade="MANUAL REVIEW",score=0,
+            pay_dirt_ready=False,signals={},same_board_verification=identity,
+            case_analysis=dict(views_analyzed=2,identity_gate=identity,reference_only_views=identity["reference_only_views"]),
+            equipment_subtype=dict(subtype="Possible expansion card",inspection_only=True),
+            recommendation="User-confirmed pair. Inspect the connector. The reverse view is for reference only.",
+            condition_and_harvest=condition,recovery_economics=economics,
+            model="SPIKE Multi-Photo Case Reasoner v0.19 + connector inspection")
+  case["three_answers"]=_three_answers(case,identity,condition,economics)
+  return case
  hard=[]
  for i,r in enumerate(results):
   s=strong_structural_family(r)

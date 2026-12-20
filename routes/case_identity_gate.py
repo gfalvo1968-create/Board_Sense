@@ -235,7 +235,21 @@ def verify_same_board(results, operator_confirmed=False):
             "reasons": ["A whole-board case contains a view that has not passed PCB candidate screening."],
             "rule": "Operator confirmation never converts a non-board or unknown object into PCB evidence.",
         }
-    if review_views:
+    reference = []
+    if (n == 2 and len(review_views) == 1 and not conflicts and not strong_split
+            and not physical_outlier and not semantic_conflict):
+        from routes.reverse_card_review import compatible as connector_match
+        other = 3 - review_views[0]
+        front = results[other-1]
+        if (other in whole_views and front.get("board_type") == "General PCB"
+                and connector_match(front, results[review_views[0]-1])):
+            if not operator_confirmed:
+                return dict(version=version, status="IDENTITY_UNCERTAIN", same_board=None,
+                            confidence=0, block_reconciliation=True, whole_view_count=len(whole_views),
+                            reasons=["Mirrored connector spacing cannot distinguish identical cards."],
+                            identity_next_step="Confirm both photos show one physical card for inspection only.")
+            reference = review_views
+    if review_views and not reference:
         return {
             "version": version, "status": "PCB_REVIEW_REQUIRES_RETAKE",
             "block_reconciliation": True, "same_board": None, "confidence": 0,
@@ -250,6 +264,7 @@ def verify_same_board(results, operator_confirmed=False):
             "status": "OPERATOR_CONFIRMED_SAME_BOARD",
             "same_board": True,
             "operator_confirmed": True,
+            **({"reference_only_views": reference} if reference else {}),
             "confidence": 60,
             "block_reconciliation": False,
             "whole_view_count": len(whole_views),
