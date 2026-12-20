@@ -87,6 +87,8 @@ def analyze_board(image_path):
  with board_analysis_image(image_path) as working_path:
   blueprint_dir=Path(image_path).resolve().parent.parent/"Blueprints"
   result=_analyze_board(working_path,blueprint_dir=blueprint_dir)
+  from routes.reverse_card_review import attach_profile
+  attach_profile(result,working_path)
   result["analysis_image"]={"max_side":1600,"normalized":str(working_path)!=str(image_path),"rule":"All board detectors and marker coordinates use one oriented working image; recovery quantities are not inferred from resolution."}
   return result
 
