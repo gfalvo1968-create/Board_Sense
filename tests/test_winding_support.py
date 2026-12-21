@@ -5,10 +5,20 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from routes.component_discriminator import discriminate_components, _winding_has_board_support
+from routes.component_discriminator import discriminate_components, _winding_has_board_support, _winding_stripe_support
 
 
 class WindingSupportTests(unittest.TestCase):
+    def test_copper_patch_and_irregular_contacts_do_not_prove_winding(self):
+        mask = np.zeros((80, 100), np.uint8)
+        cv2.rectangle(mask, (15, 15), (75, 65), 255, -1)
+        self.assertFalse(_winding_stripe_support(mask, 15, 15, 61, 51))
+        mask[:] = 0
+        for x in (16, 24, 37, 55, 68):
+            cv2.rectangle(mask, (x, 15), (x + 3, 65), 255, -1)
+        self.assertFalse(_winding_stripe_support(mask, 15, 15, 61, 51))
+
+
     def test_rim_stripes_do_not_count_as_interior_winding(self):
         image = np.full((300, 400, 3), (40, 100, 35), np.uint8)
         for x in range(100, 160, 6):
