@@ -21,6 +21,27 @@ def _winding_has_board_support(mask, x, y, w, h):
     return all(np.count_nonzero(side) >= side.size / 2 for side in sides)
 
 
+def _winding_stripe_support(copper_mask, x, y, w, h):
+    """Copper color alone is insufficient: require repeated long winding strokes."""
+    roi = copper_mask[y:y+h, x:x+w]
+    if roi.size == 0 or min(w, h) < 18:
+        return False
+    for axis in (0, 1):
+        profile = np.mean(roi > 0, axis=axis)
+        occupied = profile >= .48
+        starts = np.flatnonzero(occupied & ~np.r_[False, occupied[:-1]])
+        ends = np.flatnonzero(occupied & ~np.r_[occupied[1:], False])
+        if len(starts) < 5:
+            continue
+        widths = ends - starts + 1
+        gaps = starts[1:] - ends[:-1] - 1
+        if (np.all(gaps >= 2) and np.median(widths) >= 2 and
+                np.max(widths) <= np.median(widths) * 2.5 and
+                np.std(np.diff(starts)) <= np.mean(np.diff(starts)) * .20):
+            return True
+    return False
+
+
 def _board_mask(image):
     return board_region_mask(image)
 
@@ -291,7 +312,7 @@ def discriminate_components(image_path):
         result['side_context']={'raw_solder_pattern_score':raw_solder_side_likelihood,'component_face_supported':component_face_supported,'supported_ic_packages':ic_like,'status':'populated_or_mixed_face' if component_face_supported else ('solder_pattern_dominant' if solder_side_likelihood>=65 else 'unresolved'),'rule':'Solder patterns alone cannot suppress component candidates when multiple supported package bodies are present.'}
         winding_like=0
         if solder_side_likelihood<65:
-            copper=cv2.inRange(hsv,np.array([4,90,55]),np.array([24,255,245]));copper=cv2.bitwise_and(copper,mask);copper=cv2.morphologyEx(copper,cv2.MORPH_CLOSE,np.ones((5,5),np.uint8));cc,_=cv2.findContours(copper,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+            copper=cv2.inRange(hsv,np.array([4,90,55]),np.array([24,255,245]));copper=cv2.bitwise_and(copper,mask);closed_copper=cv2.morphologyEx(copper,cv2.MORPH_CLOSE,np.ones((5,5),np.uint8));cc,_=cv2.findContours(closed_copper,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
             for c in cc:
                 area=cv2.contourArea(c);ar=area/board_area
                 if not .0025<=ar<=.10:continue
@@ -301,6 +322,7 @@ def discriminate_components(image_path):
                 if aspect>5.0 or rect<.28:continue
                 roi_edges=edges[y:y+h,x:x+w];edge_density=cv2.countNonZero(roi_edges)/max(1,roi_edges.size)
                 if edge_density<.105:continue
+                if not _winding_stripe_support(copper,x,y,w,h):continue
                 if not _winding_has_board_support(mask, x, y, w, h):
                     continue
                 box = tuple(int(v * inv) for v in (x, y, w, h))
