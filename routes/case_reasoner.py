@@ -13,6 +13,18 @@ def _primary_view_key(result):
  score avoids both upload-order ties and adding scores from repeated views.
  """
  return (float(result.get("confidence",0) or 0),float(result.get("score",0) or 0))
+def _logic_review_candidate(results):
+ """Preserve supported logic evidence for inspection without confirming grade."""
+ candidates=[]
+ for r in results:
+  s=r.get("signals") or {}
+  if (r.get("board_type")=="Dense Logic / Controller Board"
+      and r.get("grade")=="MANUAL REVIEW"
+      and float(r.get("confidence",0) or 0)>=60
+      and s.get("large_ic_chips") and s.get("ic_signal_confirmed")
+      and int(s.get("component_ic_count",0) or 0)>=2):
+   candidates.append(r)
+ return max(candidates,key=_primary_view_key) if candidates else None
 def _edge_geometry_confirmed(r):
  s=r.get("signals") or {};v=r.get("visual") or {};ri=r.get("reference_intelligence") or {};return bool(s.get("gold_finger_geometry") and s.get("repeated_edge_contacts") or v.get("gold_finger_geometry") and v.get("repeated_edge_contacts") or ri.get("gold_finger_geometry_confirmed"))
 def _evidence_signature(r):
@@ -131,6 +143,14 @@ def reconcile_case(results, operator_same_board_confirmation=False):
   else:
    logic_candidates=[r for r in results if (r.get("signals") or {}).get("dense_component_board") or (r.get("signals") or {}).get("large_ic_chips")];winner=deepcopy(max(logic_candidates or results,key=_primary_view_key))
    if suppressed_edge_votes and not logic_candidates:winner["board_type"]="General PCB";winner["board_type_reason"]="Edge-colour cues were present, but strict repeated contact geometry was not confirmed, so SPIKE withheld an expansion-card identity."
+ review_candidate=None
+ if (identity.get("same_board") is True and winner.get("board_type")=="General PCB"
+     and not hard and not mixed["supported"]
+     and all(r.get("board_type") in ("General PCB","Dense Logic / Controller Board") for r in results)
+     and not any((r.get("keypad_intelligence") or {}).get("supported") or _edge_geometry_confirmed(r) for r in results)):
+  review_candidate=_logic_review_candidate(results)
+  if review_candidate is not None:
+   winner=review_candidate
  combined=deepcopy(winner);observations={};view_summaries=[];signatures={}
  for i,r in enumerate(results,1):
   mod=r.get("modification_intelligence") or {}
