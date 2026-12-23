@@ -10,6 +10,7 @@ import json
 import os
 import socket
 import tempfile
+import secrets
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
@@ -22,7 +23,8 @@ import customer_accounts
 import paypal_checkout
 import paid_access_pilot
 import paid_case_lifecycle as market_lifecycle
-from routes import paid_access_preview, paid_case_lifecycle as board_lifecycle
+import paid_report_recovery as market_recovery
+from routes import paid_access_preview, paid_case_lifecycle as board_lifecycle, paid_report_recovery as board_recovery
 from types import SimpleNamespace
 
 OWNER = {"id": "11111111-1111-4111-8111-111111111111",
@@ -64,6 +66,8 @@ def main():
             "BOARD_SENSE_ENV": "staging", "RAILWAY_ENVIRONMENT_NAME": "staging",
             "SCRAPRADAR_PILOT_ORIGIN": "https://market.example.org",
             "BOARD_SENSE_PAID_LIFECYCLE_PILOT": "1",
+            "BOARD_SENSE_PAID_RECOVERY_PILOT": "1",
+            "BOARD_SENSE_REPORT_RECOVERY_KEY": "ab"*32,
             "BOARD_SENSE_PAID_BRIDGE_SECRET": "offline-test-secret-" + "x"*40}
         stack.enter_context(patch.dict(os.environ, env))
         def deny(*args, **kwargs):
@@ -80,6 +84,7 @@ def main():
         market.include_router(paypal_checkout.router)
         market.include_router(paid_access_pilot.router)
         market.include_router(market_lifecycle.router)
+        market.include_router(market_recovery.router)
         market.dependency_overrides[customer_accounts.verified_customer] = identity
         market_client = TestClient(market)
         headers = {"Authorization": "Bearer " + "a"*30}
@@ -99,6 +104,7 @@ def main():
                 return io.BytesIO(result.content)
         stack.enter_context(patch.object(paid_access_preview, "build_opener", return_value=LocalTransport()))
         stack.enter_context(patch.object(board_lifecycle, "build_opener", return_value=LocalTransport()))
+        stack.enter_context(patch.object(board_recovery, "build_opener", return_value=LocalTransport()))
         board = FastAPI()
         board.include_router(paid_access_preview.router)
         client = TestClient(board)
@@ -108,10 +114,13 @@ def main():
         assert result.json()["analysis_enabled"] is False
         assert client.get(url, headers={"Authorization":"Bearer "+"b"*30}).status_code == 403
         request = SimpleNamespace(headers={"authorization": headers["Authorization"]})
+        payload = {"status":"success", "mode":"same_board_multi_photo", "photo_count":2,
+            "views":[{"view_number":1}, {"view_number":2}], "combined":{"view_number":1}}
         with board_lifecycle.PaidCaseReview(request, intent, "a"*64) as case:
             case_id = case.pause()
         with board_lifecycle.PaidCaseReview(request, intent, "a"*64, case_id=case_id, confirmed=True) as case:
-            case.complete()
+            case.complete_with_recovery(board_recovery.PaidReportSession(
+                request, intent, case_id, "a"*64, secrets.token_hex(32)), payload)
         try:
             with board_lifecycle.PaidCaseReview(request, intent, "a"*64, case_id=case_id, confirmed=True):
                 raise AssertionError("Completed case must not run again")
@@ -122,12 +131,46 @@ def main():
                 raise RuntimeError("Simulated analysis failure")
         except RuntimeError:
             pass
+        receipt = secrets.token_hex(32)
+        with board_lifecycle.PaidCaseReview(request, intent, "c"*64) as case:
+            session = board_recovery.PaidReportSession(request, intent, case.case_id, "c"*64, receipt)
+            report = case.complete_with_recovery(session, payload)
+        assert report == session.recover() == session.recover()
+        assert report["allowance_consumed"] is True
+        assert session.finish(payload) == report  # Retry returns the original stored report.
+        with paypal_checkout.connect() as db:
+            assert db.execute("SELECT COUNT(*) FROM pilot_paid_reports").fetchone()[0] == 2
+            assert db.execute("SELECT COUNT(*) FROM pilot_case_lifecycle WHERE state='completed'").fetchone()[0] == 2
+            original = db.execute("SELECT sealed_report FROM pilot_paid_reports WHERE case_id=?", (case.case_id,)).fetchone()[0]
+            damaged = original[:-1] + bytes([original[-1] ^ 1])
+            db.execute("UPDATE pilot_paid_reports SET sealed_report=? WHERE case_id=?", (damaged, case.case_id))
+            db.commit()
+        try:
+            session.recover()
+            raise AssertionError("Corrupted ciphertext accepted")
+        except board_lifecycle.PaidCaseUnavailable:
+            pass
+        with paypal_checkout.connect() as db:
+            db.execute("UPDATE pilot_paid_reports SET sealed_report=? WHERE case_id=?", (original, case.case_id))
+            db.commit()
+        wrong = board_recovery.PaidReportSession(request, intent, case.case_id, "c"*64, secrets.token_hex(32))
+        try:
+            wrong.recover()
+            raise AssertionError("Wrong receipt accepted")
+        except board_lifecycle.PaidCaseDenied:
+            pass
+        with patch.dict(os.environ, {"BOARD_SENSE_PAID_RECOVERY_PILOT":"0"}):
+            try:
+                session.recover()
+                raise AssertionError("Disabled recovery accepted")
+            except board_lifecycle.PaidCaseUnavailable:
+                pass
         sub = next(iter(subscriptions.values()))
         sub["status"] = "CANCELLED"
         assert client.get(url, headers=headers).status_code == 403
         with patch.dict(os.environ, {"RAILWAY_ENVIRONMENT_NAME":"production"}):
             assert client.get(url, headers=headers).status_code == 404
-        print("PASS: simulated checkout, preview, reserve/pause/confirm/complete, duplicate denial and failure cleanup; zero external sockets")
+        print("PASS: simulated checkout, lifecycle and encrypted report completion, two identical recoveries, wrong receipt denial; zero external sockets")
 
 
 if __name__ == "__main__":
