@@ -1,3 +1,4 @@
+from routes.paid_access_preview import router as paid_access_preview_router
 from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -60,6 +61,7 @@ app.include_router(irm_router)
 app.include_router(market_router)
 app.include_router(recovery_router)
 app.include_router(recovered_library_router)
+app.include_router(paid_access_preview_router)
 
 
 @app.get("/")
