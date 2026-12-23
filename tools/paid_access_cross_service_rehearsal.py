@@ -21,7 +21,9 @@ from fastapi.testclient import TestClient
 import customer_accounts
 import paypal_checkout
 import paid_access_pilot
-from routes import paid_access_preview
+import paid_case_lifecycle as market_lifecycle
+from routes import paid_access_preview, paid_case_lifecycle as board_lifecycle
+from types import SimpleNamespace
 
 OWNER = {"id": "11111111-1111-4111-8111-111111111111",
          "email": "support@scrapradarfamily.com"}
@@ -60,7 +62,9 @@ def main():
         env = {"SCRAPRADAR_DB_PATH": tmp+"/sandbox.db", "PAYPAL_ENVIRONMENT": "sandbox",
             "PAYPAL_PILOT_PUBLIC_ORIGIN": "", "BOARD_SENSE_PAID_REVIEW": "1",
             "BOARD_SENSE_ENV": "staging", "RAILWAY_ENVIRONMENT_NAME": "staging",
-            "SCRAPRADAR_PILOT_ORIGIN": "https://market.example.org"}
+            "SCRAPRADAR_PILOT_ORIGIN": "https://market.example.org",
+            "BOARD_SENSE_PAID_LIFECYCLE_PILOT": "1",
+            "BOARD_SENSE_PAID_BRIDGE_SECRET": "offline-test-secret-" + "x"*40}
         stack.enter_context(patch.dict(os.environ, env))
         def deny(*args, **kwargs):
             raise RuntimeError("External network disabled")
@@ -75,6 +79,7 @@ def main():
         market = FastAPI()
         market.include_router(paypal_checkout.router)
         market.include_router(paid_access_pilot.router)
+        market.include_router(market_lifecycle.router)
         market.dependency_overrides[customer_accounts.verified_customer] = identity
         market_client = TestClient(market)
         headers = {"Authorization": "Bearer " + "a"*30}
@@ -84,12 +89,16 @@ def main():
 
         class LocalTransport:
             def open(self, req, timeout):
-                result = market_client.get(urlsplit(req.full_url).path,
-                                           headers={"Authorization":req.get_header("Authorization")})
+                headers = dict(req.header_items())
+                if req.get_method() == "POST":
+                    result = market_client.post(urlsplit(req.full_url).path, content=req.data, headers=headers)
+                else:
+                    result = market_client.get(urlsplit(req.full_url).path, headers=headers)
                 if result.status_code != 200:
                     raise HTTPError(req.full_url, result.status_code, "denied", {}, None)
                 return io.BytesIO(result.content)
         stack.enter_context(patch.object(paid_access_preview, "build_opener", return_value=LocalTransport()))
+        stack.enter_context(patch.object(board_lifecycle, "build_opener", return_value=LocalTransport()))
         board = FastAPI()
         board.include_router(paid_access_preview.router)
         client = TestClient(board)
@@ -98,12 +107,27 @@ def main():
         assert result.status_code == 200, result.text
         assert result.json()["analysis_enabled"] is False
         assert client.get(url, headers={"Authorization":"Bearer "+"b"*30}).status_code == 403
+        request = SimpleNamespace(headers={"authorization": headers["Authorization"]})
+        with board_lifecycle.PaidCaseReview(request, intent, "a"*64) as case:
+            case_id = case.pause()
+        with board_lifecycle.PaidCaseReview(request, intent, "a"*64, case_id=case_id, confirmed=True) as case:
+            case.complete()
+        try:
+            with board_lifecycle.PaidCaseReview(request, intent, "a"*64, case_id=case_id, confirmed=True):
+                raise AssertionError("Completed case must not run again")
+        except board_lifecycle.PaidCaseDenied:
+            pass
+        try:
+            with board_lifecycle.PaidCaseReview(request, intent, "b"*64):
+                raise RuntimeError("Simulated analysis failure")
+        except RuntimeError:
+            pass
         sub = next(iter(subscriptions.values()))
         sub["status"] = "CANCELLED"
         assert client.get(url, headers=headers).status_code == 403
         with patch.dict(os.environ, {"RAILWAY_ENVIRONMENT_NAME":"production"}):
             assert client.get(url, headers=headers).status_code == 404
-        print("PASS: simulated checkout -> market verification -> Board Sense preview; invalid identity, cancellation and production denied; zero external sockets")
+        print("PASS: simulated checkout, preview, reserve/pause/confirm/complete, duplicate denial and failure cleanup; zero external sockets")
 
 
 if __name__ == "__main__":
