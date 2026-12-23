@@ -95,6 +95,15 @@ class PaidCaseReview(AbstractContextManager):
             raise PaidCaseUnavailable("Invalid completion response")
         self.active = False
 
+    def complete_with_recovery(self, session, payload):
+        if (not self.active or session.case_id != self.case_id or
+            session.intent != str(self.intent) or session.fingerprint != self.fingerprint or
+            session.request is not self.request):
+            raise PaidCaseDenied("Report session does not match active case")
+        report = session.finish(payload)
+        self.active = False
+        return report
+
     def __exit__(self, exc_type, exc, traceback):
         if self.active:
             try:
