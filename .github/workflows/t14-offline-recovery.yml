@@ -1,0 +1,63 @@
+name: T14 offline recovery regression
+on:
+  push:
+    branches: [test/t14-offline-recovery-20261223]
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BOARD_SENSE_REFERENCE_INSPECTION: "0"
+      BOARD_SENSE_ENV: offline-test
+      BOARD_SENSE_REPORT_RECOVERY: "0"
+      BOARD_SENSE_CASE_RESERVATIONS: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 0c789e65b6695a4e9df1e6f3e5e18e88f65874fc
+          path: recovery-evidence-suite
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements.txt httpx
+      - name: Run offline regression with network sockets blocked
+        run: |
+          mkdir -p scripts
+          cp recovery-evidence-suite/tests/test_staging_recovery_harness.py tests/
+          cp recovery-evidence-suite/tests/test_staging_verification_runner.py tests/
+          cp recovery-evidence-suite/scripts/verify_staging_report_recovery.py scripts/
+          cp recovery-evidence-suite/scripts/staging_single_case_transport.py scripts/
+          cp recovery-evidence-suite/scripts/staging_verification_runner.py scripts/
+          PYTHONPATH=.:tests python - <<'PY'
+          import socket, unittest
+          original_connect = socket.socket.connect
+          original_connect_ex = socket.socket.connect_ex
+          def guarded_connect(sock, address):
+              if sock.family in (socket.AF_INET, socket.AF_INET6):
+                  raise AssertionError("Offline test attempted network")
+              return original_connect(sock, address)
+          def guarded_connect_ex(sock, address):
+              if sock.family in (socket.AF_INET, socket.AF_INET6):
+                  raise AssertionError("Offline test attempted network")
+              return original_connect_ex(sock, address)
+          socket.socket.connect = guarded_connect
+          socket.socket.connect_ex = guarded_connect_ex
+          modules = [
+            "test_blueprint_unmarked_reference", "test_case_recovery_lifecycle_bridge",
+            "test_case_recovery_request_route", "test_case_report_recovery",
+            "test_case_report_recovery_client", "test_release_case_route",
+            "test_staging_recovery_harness", "test_staging_verification_runner",
+            "test_reference_inspection_integration", "test_reference_inspection_cv",
+            "test_logic_review_selection", "test_population_review"
+          ]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(modules))
+          print("Offline tests run:", result.testsRun)
+          if not result.wasSuccessful() or result.testsRun < 103:
+              raise SystemExit(1)
+          PY
