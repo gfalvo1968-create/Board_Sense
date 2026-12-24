@@ -63,9 +63,11 @@ def call(request, intent, case_id, fingerprint, action):
 
 class PaidCaseReview(AbstractContextManager):
     """Review lifecycle only. A completed case must never be analyzed again."""
-    def __init__(self, request, intent, fingerprint, *, case_id=None, confirmed=False):
+    def __init__(self, request, intent, fingerprint, *, case_id=None, confirmed=False, new_case_id=None):
         self.request, self.intent, self.fingerprint = request, intent, fingerprint
-        self.case_id = str(UUID(str(case_id))) if case_id else str(uuid4())
+        if case_id and new_case_id:
+            raise ValueError("Conflicting case identifiers")
+        self.case_id = str(UUID(str(case_id or new_case_id))) if (case_id or new_case_id) else str(uuid4())
         self.existing, self.confirmed, self.active = bool(case_id), confirmed, False
 
     def transition(self, action):
