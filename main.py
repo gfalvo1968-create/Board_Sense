@@ -232,6 +232,7 @@ async def analyze_board_pair_route(request: Request, side_a: UploadFile = File(.
     return _attach_usage(payload, usage)
 
 
+@app.post("/pilot/paid/analyze-case", include_in_schema=False)
 @app.post("/analyze-case")
 async def analyze_board_case_route(
     request: Request,
@@ -259,6 +260,18 @@ async def analyze_board_case_route(
     from routes.case_reservation_client import ReservationUnavailable
     from routes import case_report_recovery_client as recovery
     from routes.case_report_recovery import RecoveryCodecError, receipt_hash
+    from routes import paid_case_lifecycle as paid
+    from routes.paid_report_recovery import PaidReportSession
+    paid_pilot = request.url.path == "/pilot/paid/analyze-case"
+    paid_intent = paid_request_id = paid_receipt = None
+    if paid_pilot:
+        paid_intent, paid_request_id, paid_receipt = paid_pilot_headers(request)
+        if item_kind != "auto" or reference_inspection:
+            raise HTTPException(422, "Only automatic board cases are supported in this pilot")
+        if operator_same_board_confirmation != bool(case_id):
+            raise HTTPException(400, "Confirmation requires the previous case ID")
+        if case_id and case_id != paid_request_id:
+            raise HTTPException(400, "Case identifiers do not match")
     if reference_inspection:
         from routes.reference_inspection_gate import rejection_status
         rejection = rejection_status(request)
@@ -270,7 +283,9 @@ async def analyze_board_case_route(
                 "status": "reference_inspection_requires_board", "allowance_consumed": False})
     reservation_enabled = (os.getenv("BOARD_SENSE_CASE_RESERVATIONS") == "1"
                            and item_kind == "auto" and not gate._is_authorized_tester(request))
-    if not reservation_enabled:
+    if paid_pilot:
+        reservation_enabled = False
+    if not reservation_enabled and not paid_pilot:
         blocked = _gate_or_block(request)
         if blocked:
             return blocked
@@ -300,7 +315,7 @@ async def analyze_board_case_route(
                 if item_kind == "auto":
                     from routes.free_usage_gate import _is_authorized_tester
                     from routes.photo_overlap_diagnostics import exact_duplicate_pairs, near_identical_jpeg_pairs
-                    if reservation_enabled or _is_authorized_tester(request):
+                    if paid_pilot or reservation_enabled or _is_authorized_tester(request):
                         exact = exact_duplicate_pairs(paths)
                         visual = near_identical_jpeg_pairs(paths)
                         duplicates = sorted({tuple(pair) for pair in exact + visual})
@@ -313,7 +328,16 @@ async def analyze_board_case_route(
                                 "allowance_consumed": False,
                             })
                 lifecycle = None
-                if reservation_enabled:
+                if paid_pilot:
+                    from routes.case_binding import case_fingerprint
+                    fingerprint = case_fingerprint(paths)
+                    recovery_session = PaidReportSession(
+                        request, paid_intent, paid_request_id, fingerprint, paid_receipt)
+                    lifecycle = stack.enter_context(paid.PaidCaseReview(
+                        request, paid_intent, fingerprint, case_id=case_id,
+                        confirmed=operator_same_board_confirmation,
+                        new_case_id=None if case_id else paid_request_id))
+                elif reservation_enabled:
                     if recovery_required:
                         recovery_session = recovery.RecoverySession(request, receipts[0])
                         recovery_session.require_ready()
@@ -429,12 +453,68 @@ async def analyze_board_case_route(
                 payload["allowance_consumed"] = True
                 return payload
             return _attach_usage(payload, usage)
+    except paid.PaidCaseDenied:
+        return JSONResponse(status_code=403, content={"status": "paid_case_denied", "allowance_consumed": False})
+    except paid.PaidCaseUnavailable:
+        return JSONResponse(status_code=503, content={"status": "paid_case_unavailable"})
     except (ReservationUnavailable, RecoveryCodecError):
         return JSONResponse(status_code=503, content={"status": "temporarily_unavailable", "message": "Case service temporarily unavailable."})
     except (CaseDenied, ValueError) as exc:
         if not reservation_enabled:
             raise
         return JSONResponse(status_code=409, content={"status": "case_unavailable", "message": "Case could not continue. Start a new case or try again later."})
+
+
+def paid_pilot_headers(request: Request):
+    """Require an explicitly isolated staging environment and bound request identifiers."""
+    import os
+    import re
+    from uuid import UUID
+    if (os.getenv("BOARD_SENSE_ENV", "").lower() != "staging" or
+        os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() != "staging" or
+        any(os.getenv(flag) != "1" for flag in (
+            "BOARD_SENSE_PAID_REVIEW", "BOARD_SENSE_PAID_LIFECYCLE_PILOT",
+            "BOARD_SENSE_PAID_RECOVERY_PILOT"))):
+        raise HTTPException(404, "Not found")
+    def single(name):
+        values = request.headers.getlist(name)
+        if len(values) != 1:
+            raise HTTPException(400, "Missing or repeated pilot header")
+        return values[0]
+    auth = single("authorization")
+    if (not auth.startswith("Bearer ") or not 20 <= len(auth[7:]) <= 8192
+        or any(c.isspace() for c in auth[7:])):
+        raise HTTPException(401, "Sign in to your customer account")
+    intent = single("x-board-sense-paid-intent")
+    request_id = single("x-board-sense-paid-request-id")
+    receipt = single("x-board-sense-recovery-receipt")
+    try:
+        if str(UUID(intent)) != intent or str(UUID(request_id)) != request_id:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(400, "Invalid pilot identifier") from None
+    if not re.fullmatch(r"[0-9a-f]{64}", receipt):
+        raise HTTPException(400, "Invalid recovery receipt")
+    return intent, request_id, receipt
+
+
+@app.post("/pilot/paid/recover-case", include_in_schema=False)
+async def recover_paid_case(request: Request, files: List[UploadFile] = File(...)):
+    """Recover an existing sandbox report without analysis or a new reservation."""
+    from routes import paid_case_lifecycle as paid
+    from routes.paid_report_recovery import PaidReportSession
+    from routes.case_binding import case_fingerprint
+    intent, request_id, receipt = paid_pilot_headers(request)
+    if not 2 <= len(files) <= 6:
+        raise HTTPException(422, "Choose two to six original views")
+    try:
+        with validated_board_images(files, IMAGE_DIR) as paths:
+            fingerprint = case_fingerprint(paths)
+        return PaidReportSession(request, intent, request_id, fingerprint, receipt).recover()
+    except paid.PaidCaseDenied:
+        raise HTTPException(404, "Report unavailable") from None
+    except (paid.PaidCaseUnavailable, ValueError):
+        raise HTTPException(503, "Report temporarily unavailable") from None
 
 
 if __name__ == "__main__":
