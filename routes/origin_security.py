@@ -5,7 +5,7 @@ import os
 from fastapi.responses import JSONResponse
 
 HEADER = "x-scrap-radar-origin-key"
-PROTECTED_PATHS = {"/upload", "/analyze", "/analyze-pair", "/analyze-spike-pair", "/analyze-case", "/recover-case", "/free-usage"}
+PROTECTED_PATHS = {"/upload", "/analyze", "/analyze-pair", "/analyze-spike-pair", "/analyze-case", "/pilot/paid/analyze-case", "/pilot/paid/recover-case", "/recover-case", "/free-usage"}
 
 
 def trusted_cloudflare_proxy(request):
