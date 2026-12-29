@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "case_id": "REC-NMC821-001",
+  "scope": "staging_inspection_only",
+  "approved_for_staging_reference_review": true,
+  "identity_authority": false,
+  "grade_authority": false,
+  "independent_test": false,
+  "physical_board_count": 1,
+  "board_family_candidate": "Lenovo IdeaPad 3 / NM-C821",
+  "visible_markings": [
+    "GS450&GS550&GS750",
+    "NM-C82",
+    "Rev:1.0",
+    "2019-12-05"
+  ],
+  "exact_variant": null,
+  "condition": "unknown",
+  "original_test_association": null,
+  "provenance": "earlier upload; original capture history unverified",
+  "identity_evidence_urls": [
+    "https://enginerys.com/board/nm-c821/",
+    "https://yifix.com/thread-5063-1-1.html"
+  ],
+  "recommendation": "Investigate reuse/resale before scrap; no price or condition claim.",
+  "views": [
+    {
+      "sha256": "87236943247cde071de1cee326ebf121682e3663aa432210184c051299dfec54",
+      "filename": "IMG_6467.jpeg",
+      "side": "front"
+    },
+    {
+      "sha256": "4c3f61a857ff6b110deed705ec98d3ab085e00c9f62d59dc93729fb65c47de7c",
+      "filename": "IMG_6468.jpeg",
+      "side": "back"
+    },
+    {
+      "sha256": "00556a53a3e3fa87d387985a1029f79b6a17d9e380df15e5d4cb2078123928f2",
+      "filename": "IMG_6469.jpeg",
+      "side": "back"
+    },
+    {
+      "sha256": "e8dcc7087b98b201b1980121ca2e984cc8130ac3cdb53ece31e6b5064fa60f0d",
+      "filename": "IMG_6470.jpeg",
+      "side": "front"
+    },
+    {
+      "sha256": "ff22130226b8a793c8059ebd803986420939e9103e74ac39601f62e3299c3899",
+      "filename": "IMG_6471.jpeg",
+      "side": "front"
+    },
+    {
+      "sha256": "9ef83e0ddb6aedae98de67b785827c1356e66bccd3f8a2ad3c6792b375bb503c",
+      "filename": "IMG_6472.jpeg",
+      "side": "front"
+    }
+  ]
+}

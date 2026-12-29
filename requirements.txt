@@ -6,3 +6,7 @@ numpy==2.5.3
 Pillow==12.3.0
 starlette==1.7.0
 pydantic==2.13.5
+boto3>=1.35,<2
+# Keep the telemetry API at the version verified by regression run 228.
+# 1.46.0 caused FastAPI get_logger signature errors in run 231.
+opentelemetry-api==1.45.3
